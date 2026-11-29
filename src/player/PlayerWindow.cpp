@@ -382,9 +382,9 @@ bool PlayerWindow::openFile(const QString &input) {
     imageAnimation_->stop();imagePages_=image && (suffix=="tif" || suffix=="tiff")?qMax(1,imageProbe.imageCount()):1;imagePage_=0;imagePagePending_=false;
     pendingMediaOpen_.clear();
     timelinePreview_->stop();timelineTarget_=timelineSeekTarget_=-1;timelineDragging_=timelineResume_=timelineWaiting_=false;
-    seekUiTarget_=queuedSeek_=-1;relativeSeeks_.clear();keyframeClockPending_=lavKeyPending_=false;
+    seekUiTarget_=queuedSeek_=-1;relativeSeeks_.clear();relativeTimeBase_=-1;keyframeClockPending_=lavKeyPending_=false;
     if (suffix!="mpls" && !playerAudioExtensions().contains(suffix) && !image && !remote && !madvrMode() && !preset_.isEmpty() && !nativeBuiltinCompatible() && customShaderPackage_.isEmpty() && profile()!="Realistic" && fixedAnimeStage()<4 && server_->initializing()) { deferred_ = path; deferredSubtitle_.clear();deferredAudio_.clear(); showStatus(tr("正在初始化 VS，完成后自动打开。")); return true; }
-    if(bitrateProbe_){bitrateProbe_->disconnect(this);bitrateProbe_->kill();bitrateProbe_->deleteLater();bitrateProbe_=nullptr;}decodeBurstFrom_=decodeBurstUntil_=0;decodePoolBytes_=decodePoolFrames_=0;bitrateTimer_.invalidate();
+    if(bitrateProbe_){bitrateProbe_->disconnect(this);bitrateProbe_->kill();bitrateProbe_->deleteLater();bitrateProbe_=nullptr;}decodeBurstFrom_=decodeBurstUntil_=0;decodeSustainedLoad_=false;decodePoolBytes_=decodePoolFrames_=0;bitrateTimer_.invalidate();
     stopDiscIndexing();discIndexParts_.clear();
     if(aiSubtitles_)aiSubtitles_->stop();
     videoCubePath_.clear();
@@ -648,6 +648,7 @@ void PlayerWindow::loadPreset(const QString &requestedPath) {
     profileFallback_=false;profileStartup_.invalidate();qualityStage_=initialQualityStage();settings_->setValue("player/preset",preset_); if (!source_.isEmpty() && !imageMode_) refreshScript();
 }
 void PlayerWindow::togglePlayback() {
+    relativeTimeBase_=-1;
     if(imageMode_ && imagePages_>1){playing_=!playing_;play_->setText(playing_?"Ⅱ":"▶");if(playing_)imageAnimation_->start();else imageAnimation_->stop();return;}
     if(discMenu_ && discMenu_->active()){playing_=!playing_;discMenu_->pause(!playing_);play_->setText(playing_?"Ⅱ":"▶");return;}
     if (imageMode_ || !ready_ || source_.isEmpty()) return;
@@ -666,7 +667,7 @@ qint64 PlayerWindow::position() const { if(discMenu_ && discMenu_->active())retu
 ThreeFpSnapshot PlayerWindow::snapshot() const { return clock_->snapshot(); }
 ThreeFpSnapshot PlayerWindow::outputSnapshot() const { return direct_?clock_->snapshot():output_->snapshot(); }
 void PlayerWindow::seekTime(qint64 time, bool relative) {
-    if(!relative)relativeSeeks_.clear();
+    if(!relative){relativeSeeks_.clear();relativeTimeBase_=-1;}
     keyframeClockPending_=false;
     if(discMenu_ && discMenu_->active()){if(!discMenu_->programme().value("menu").toBool())discMenu_->seek(time);return;}
     if(imageMode_)return;
@@ -689,7 +690,7 @@ void PlayerWindow::seekTime(qint64 time, bool relative) {
 void PlayerWindow::seekFrame(qint64 frame) {
     if (clip_.fpsNumerator <= 0 || !ready_) return;
     if (playing_) togglePlayback();
-    relativeSeeks_.clear();keyframeClockPending_=false;
+    relativeSeeks_.clear();relativeTimeBase_=-1;keyframeClockPending_=false;
     const auto bounded = std::clamp<qint64>(frame, 0, clip_.totalFrames - 1);
     if(direct_){resumeAt_=queuedSeek_=seekUiTarget_=-1;suspendQualityCheck();generation_=clock_->snapshot().timelineGeneration;seekPresented_=outputSnapshot().presentedVideoFrames;seekPending_=clock_->seekFrame(bounded);}
     else seekTime(static_cast<qint64>(std::llround(bounded * 10000000.0 * clip_.fpsDenominator / clip_.fpsNumerator)));
@@ -697,7 +698,7 @@ void PlayerWindow::seekFrame(qint64 frame) {
 }
 void PlayerWindow::stepFrame(int direction) {
     if (clip_.fpsNumerator <= 0 || !ready_) return;
-    relativeSeeks_.clear();keyframeClockPending_=false;
+    relativeSeeks_.clear();relativeTimeBase_=-1;keyframeClockPending_=false;
     if (!direct_) { seekFrame(lastFrame_ + direction); return; }
     if (imageMode_ || (discMenu_ && discMenu_->active())) return;
     if (playing_) togglePlayback();
@@ -718,6 +719,7 @@ void PlayerWindow::stepKeyframe(int direction) {
 }
 
 void PlayerWindow::seekRelative(qint64 delta) {
+    if(playing_ && relativeSeeks_.isEmpty() && !seekPending_)relativeTimeBase_=-1;
     relativeSeeks_.append({0,delta});
     drainRelativeSeeks();
 }
@@ -727,7 +729,7 @@ void PlayerWindow::drainRelativeSeeks() {
         const auto next=relativeSeeks_.front();
         if(next.keyDirection){
             if(seekPending_)return;
-            relativeSeeks_.removeFirst();
+            relativeSeeks_.removeFirst();relativeTimeBase_=-1;
             suspendQualityCheck();
             manualFrame_=frameJumpTarget_=seekUiTarget_=-1;
             if(lav_)clock_->seek(position());
@@ -740,9 +742,11 @@ void PlayerWindow::drainRelativeSeeks() {
             if(lav_)lavKeyPending_=accepted;
         }else{
             // A time offset following a keyframe is relative to the picture it lands on.
-            if(keyframeClockPending_ || lavKeyPending_ || clock_->keyframeStepsPending().value_or(false))return;
+            if(seekPending_ || (!direct_ && seekUiTarget_>=0) || keyframeClockPending_ || lavKeyPending_ || clock_->keyframeStepsPending().value_or(false))return;
             relativeSeeks_.removeFirst();
-            seekTime((seekUiTarget_>=0?seekUiTarget_:position())+next.timeDelta,true);
+            const auto base=relativeTimeBase_>=0?relativeTimeBase_:(seekUiTarget_>=0?seekUiTarget_:position());
+            seekTime(base+next.timeDelta,true);
+            relativeTimeBase_=seekUiTarget_;
         }
     }
 }
@@ -1075,7 +1079,7 @@ void PlayerWindow::setMinimalMode(bool enabled){
         output_->stop();
         clock_->resetVideoOutput();
         playing_ = seekPending_ = rateApplied_ = false;
-        seekUiTarget_ = queuedSeek_ = -1;relativeSeeks_.clear();keyframeClockPending_=lavKeyPending_=false;
+        seekUiTarget_ = queuedSeek_ = -1;relativeSeeks_.clear();relativeTimeBase_=-1;keyframeClockPending_=lavKeyPending_=false;
         resumeAt_ = at;
         autoPlay_ = resume;
         openMedia();

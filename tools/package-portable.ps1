@@ -1,5 +1,5 @@
 param(
-    [string]$ProgramDirectory = 'dist/VS-Renderer-GUI-windows-x64',
+    [string]$ProgramDirectory = 'dist/VS-GUI-Full',
     [string]$SevenZip = 'C:/PortableSoft/7-Zip-Zstandard/7z.exe',
     [string]$BuiltinDirectory = '',
     [ValidateSet('Full', 'Lite')][string]$Edition = 'Full',
@@ -24,8 +24,8 @@ $version = [regex]::Match((Get-Content -LiteralPath (Join-Path $root 'CMakeLists
 if (-not $version) { throw 'Project version not found' }
 $suffix = if ($Edition -eq 'Lite') { '-Lite' } else { '' }
 $stage = if ($StageDirectory) { [IO.Path]::GetFullPath($StageDirectory) } else { Join-Path $root "build/release-stage-$version$suffix" }
-# Keep a single versioned root for older portable updaters.
-$archiveRoot = if ($Edition -eq 'Full') { "VS-GUI-Full-$version" } else { "VS-GUI-Lite-$version" }
+# Overlay the Full package onto the same installation on every update.
+$archiveRoot = if ($Edition -eq 'Full') { 'VS-GUI-Full' } else { "VS-GUI-Lite-$version" }
 $payload = Join-Path $stage $archiveRoot
 $archive = if ($OutputFile) { [IO.Path]::GetFullPath($OutputFile) } else { Join-Path $root "dist/$version$suffix.7z" }
 if (Test-Path -LiteralPath $payload) { throw 'Release staging directory already exists; inspect it before creating another package.' }

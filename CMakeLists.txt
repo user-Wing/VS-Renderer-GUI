@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(VSRenderer VERSION 1.2.0 LANGUAGES C CXX)
+project(VSRenderer VERSION 1.2.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -393,6 +393,8 @@ endif()
 include(CTest)
 if(BUILD_TESTING)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Test Network)
+    add_executable(vsr_jog_display_probe tests/JogDisplayProbe.cpp)
+    target_link_libraries(vsr_jog_display_probe PRIVATE d3d11 dxgi)
     qt_add_executable(vsr_shader_tests tests/TestShaderPackage.cpp)
     target_include_directories(vsr_shader_tests PRIVATE src)
     target_link_libraries(vsr_shader_tests PRIVATE vsr_shaders Qt6::Core Qt6::Test d3d11)
@@ -637,6 +639,8 @@ if(BUILD_TESTING)
     list(FILTER lite_test_sources EXCLUDE REGEX "src/player/main.cpp|VSPlayerLite_autogen")
     qt_add_executable(vsr_player_lite_tests tests/TestPlayerLite.cpp ${lite_test_sources})
     target_include_directories(vsr_player_lite_tests PRIVATE src third_party/vapoursynth/include)
+    add_dependencies(vsr_player_tests vsr_jog_display_probe)
+    add_dependencies(vsr_player_lite_tests vsr_jog_display_probe)
     target_link_libraries(vsr_player_lite_tests PRIVATE vsr_components avif vsr_image_decoder
         vsr_image_core vsr_bluray Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Test
         ole32 oleaut32 strmiids uuid dxgi psapi pdh gdi32 shell32)

@@ -14,18 +14,30 @@ $checkout=(& git -C $NativeRoot rev-parse --show-toplevel).Trim()
 if($LASTEXITCODE -ne 0 -or (Resolve-Path -LiteralPath $checkout).Path -ne $NativeRoot){throw 'NativeRoot must be a separate FFF_Project Git checkout.'}
 $commit=(& git -C $NativeRoot rev-parse HEAD).Trim()
 if($commit -ne '2fb8f25b3f69f3a6cddd1d5ab8c98d748e6d22e9'){throw 'Checkout the pinned upstream commit 2fb8f25b3f69f3a6cddd1d5ab8c98d748e6d22e9 first.'}
-$patch=Join-Path (Split-Path $PSScriptRoot -Parent) 'patches/3fp-vsp-1.2.0.patch'
-$ErrorActionPreference='Continue'
-& git -C $NativeRoot apply --reverse --check $patch 2>$null
-$applied=$LASTEXITCODE -eq 0
-$ErrorActionPreference='Stop'
-if(!$applied){
-    & git -C $NativeRoot apply --check $patch
-    if($LASTEXITCODE -ne 0){throw 'VSP upstream integration patch conflicts with the native checkout.'}
-    & git -C $NativeRoot apply $patch
-    if($LASTEXITCODE -ne 0){throw 'VSP upstream integration patch failed.'}
-}
 $projectRoot=Split-Path $PSScriptRoot -Parent
+$integrationPatch=Join-Path $projectRoot 'patches/3fp-vsp-1.2.0.patch'
+$predecodePatch=Join-Path $projectRoot 'patches/3fp-vsp-sustained-predecode.patch'
+$jogPatch=Join-Path $projectRoot 'patches/3fp-vsp-av1-jog.patch'
+$ErrorActionPreference='Continue'
+& git -C $NativeRoot apply --reverse --check $jogPatch 2>$null
+$jogApplied=$LASTEXITCODE -eq 0
+& git -C $NativeRoot apply --reverse --check $predecodePatch 2>$null
+$predecodeApplied=$LASTEXITCODE -eq 0
+& git -C $NativeRoot apply --reverse --check $integrationPatch 2>$null
+$integrationApplied=$LASTEXITCODE -eq 0
+$ErrorActionPreference='Stop'
+if(!$jogApplied -and !$predecodeApplied){
+    if(!$integrationApplied){
+        & git -C $NativeRoot apply $integrationPatch
+        if($LASTEXITCODE -ne 0){throw 'VSP upstream integration patch conflicts with the native checkout.'}
+    }
+    & git -C $NativeRoot apply $predecodePatch
+    if($LASTEXITCODE -ne 0){throw 'VSP sustained predecode patch conflicts with the native checkout.'}
+}
+if(!$jogApplied){
+    & git -C $NativeRoot apply $jogPatch
+    if($LASTEXITCODE -ne 0){throw 'VSP AV1 jog patch conflicts with the native checkout.'}
+}
 Copy-Item -LiteralPath (Join-Path $projectRoot 'src/backend/PlaybackScheduling.h') -Destination (Join-Path $NativeRoot 'FFF.Native/3FP/Core/PlaybackScheduling.h') -Force
 Copy-Item -LiteralPath (Join-Path $projectRoot 'src/backend/LocalMediaPath.h') -Destination (Join-Path $NativeRoot 'FFF.Native/3FP/Core/LocalMediaPath.h') -Force
 Copy-Item -LiteralPath (Join-Path $projectRoot 'src/backend/AudioFormatPolicy.h') -Destination (Join-Path $NativeRoot 'FFF.Native/3FP/Audio/AudioFormatPolicy.h') -Force

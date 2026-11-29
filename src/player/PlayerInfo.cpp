@@ -142,7 +142,7 @@ void PlayerWindow::updateInfo() {
     lines << tr("上采样：%1 · 第二上采样：%2 · 下采样：%3")
         .arg(!preset_.isEmpty() && profile().isEmpty()?QString("N/A"):scalingName,algorithms.value(settings_->value("render/secondUpscale",4).toInt()),algorithms.value(scalingAlgorithm(true)));
     lines << tr("当前 VPY：%1").arg(preset_.isEmpty()?tr("未启用"):profile().isEmpty()?preset_:tr("%1 · %2(内置预设)").arg(qualityStage_+1).arg(QFileInfo(preset_).fileName()));
-    if(decodePoolBytes_)lines << tr("动态缓冲池：上限 %1 MiB · 目标 %2 帧 · %3").arg(decodePoolBytes_/1048576).arg(decodePoolFrames_).arg(decodePoolFrames_>8?tr("尖峰前瞻"):tr("常规"));
+    if(decodePoolBytes_)lines << tr("动态缓冲池：上限 %1 MiB · 目标 %2 帧 · %3").arg(decodePoolBytes_/1048576).arg(decodePoolFrames_).arg(decodePoolFrames_>48?tr("持续前瞻"):decodePoolFrames_>8?tr("尖峰前瞻"):tr("常规"));
 
     if(madvrMode())lines << tr("色彩引擎：madVR");
     else {

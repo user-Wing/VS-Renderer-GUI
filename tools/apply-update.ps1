@@ -72,12 +72,18 @@ try {
         # New built-ins replace old built-ins. The complete old directory remains in the backup.
         Get-ChildItem -LiteralPath $oldPresets -Force | Where-Object { $_.Name -ne 'builtin' } | Copy-Item -Destination $newPresets -Recurse -Force
     }
-    foreach ($name in @('screenshots','projects','presets','PhotoCraftData','data','themes','config','LAVFilters64','madVR09217','tools/lav','tools/madvr09217')) {
+    foreach ($name in @('screenshots','projects','presets','PhotoCraftData','data','themes','config','LAVFilters64','madVR09217','tools/lav','tools/madvr09217','tools/ncnn')) {
         $userPath = Join-Path $targetRoot $name
         if (Test-Path -LiteralPath $userPath) {
             $destination = Join-Path $incoming $name
             New-Item -ItemType Directory -Force -Path $destination | Out-Null
-            Get-ChildItem -LiteralPath $userPath -Force | Copy-Item -Destination $destination -Recurse -Force
+            if ($name -eq 'config') {
+                # Preserve user files while allowing packaged translations to update.
+                & robocopy.exe $userPath $destination /E /XC /XN /XO /COPY:DAT /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+                if ($LASTEXITCODE -ge 8) { throw 'Configuration merge failed' }
+            } else {
+                Get-ChildItem -LiteralPath $userPath -Force | Copy-Item -Destination $destination -Recurse -Force
+            }
         }
     }
     $customShaders = Join-Path $targetRoot 'shaders/custom'

@@ -176,15 +176,15 @@ void checkExactSeekTargets() {
                 if(operation=="mixed" && i<5)QTest::qWait(12);
             }
         }
-        QTRY_VERIFY_WITH_TIMEOUT(!player.seekPending_ && player.queuedSeek_<0,8000);
+        QTRY_VERIFY_WITH_TIMEOUT(!player.seekPending_ && player.queuedSeek_<0 && player.relativeSeeks_.isEmpty(),12000);
         QVERIFY2(qAbs(player.snapshot().position100ns-target)<500000,qPrintable(QString("target=%1 actual=%2").arg(target).arg(player.snapshot().position100ns)));
     }
     const auto after=player.snapshot();
     qInfo()<<operation<<"decoder"<<after.decodeMode<<"ms"<<elapsed.elapsed()<<"pts"<<after.framePts<<"presented"<<after.presentedVideoFrames-before.presentedVideoFrames;
     if(operation=="frame" && qEnvironmentVariableIsSet("VSR_SEEK_TEST_PTS"))
         QCOMPARE(after.framePts,qEnvironmentVariable("VSR_SEEK_TEST_PTS").toLongLong());
-    if(operation!="mixed")QCOMPARE(after.presentedVideoFrames-before.presentedVideoFrames,quint64(1));
-    else QVERIFY(after.presentedVideoFrames>before.presentedVideoFrames);
+    const bool relative=operation!="time" && operation!="frame";
+    QCOMPARE(after.presentedVideoFrames-before.presentedVideoFrames,quint64(relative?6:1));
     if(generated && operation=="frame"){
         player.frame_->setText("10000");player.frameEditPending_=true;
         QTest::keyClick(player.frame_,Qt::Key_Return);
@@ -290,4 +290,188 @@ void checkKeyTransport() {
         QVERIFY(player.snapshot().framePts<expected+900);
         QVERIFY2(timer.elapsed()<1200,"Playback did not resume promptly after the keyframe was visible");
     }
+}
+
+void checkPausedPictureNavigation() {
+    QFETCH(int,mode);
+    const auto path=qEnvironmentVariable("VSR_JOG_BURST_MEDIA");
+    if(path.isEmpty())QSKIP("Set VSR_JOG_BURST_MEDIA to a moving 48 fps sample");
+    QSettings settings(configPath(),QSettings::IniFormat);
+    settings.setValue("decode/mode",mode);settings.setValue("basic/autoplay",true);
+    settings.setValue("playback/remember",false);
+    settings.setValue("player/preset",QDir(PresetStore::directory()).filePath("builtin/Anime-5-D3D11.vpy"));
+    settings.sync();
+    PlayerWindow player;player.resize(1440,810);player.show();
+    QVERIFY(player.openFile(path));
+    QTRY_VERIFY_WITH_TIMEOUT(player.snapshot().framePts>=2200 && player.playing_,12000);
+    const auto space=[&]{QTest::keyClick(&player,Qt::Key_Space);};
+    space();QTRY_COMPARE(player.snapshot().state,ThreeFpState::Paused);
+    const auto pausedPts=player.snapshot().framePts;
+    QElapsedTimer restart;restart.start();space();
+    QTRY_VERIFY_WITH_TIMEOUT(player.snapshot().framePts>pausedPts && player.snapshot().state==ThreeFpState::Playing,8000);
+    const auto plainResume=restart.elapsed();qInfo()<<"plain-resume-ms"<<plainResume;
+    space();QTRY_COMPARE(player.snapshot().state,ThreeFpState::Paused);
+    const auto picture=[&]{return player.clock_->capture().scaled(192,108);};
+    auto current=player.snapshot();auto image=picture();QVERIFY(!image.isNull());
+    QList<qint64> timings;
+    for(const auto& op: {std::pair{"playerNextFrame",21}, {"playerPreviousFrame",-21},
+                         {"playerForwardSecond",1000},{"playerBackwardSecond",-1000}}){
+        auto *button=player.findChild<QPushButton*>(op.first);
+        QVERIFY(button && button->isVisible() && button->isEnabled());
+        QElapsedTimer t;t.start();QTest::mouseClick(button,Qt::LeftButton);
+        const auto origin=qAbs(op.second)==21?current.framePts:current.position100ns/10000;
+        const auto target=origin+op.second;
+        QTRY_VERIFY_WITH_TIMEOUT(!player.seekPending_ && player.snapshot().presentedVideoFrames>current.presentedVideoFrames &&
+            qAbs(player.snapshot().framePts-target)<(qAbs(op.second)==21?2:24),12000);
+        timings<<t.elapsed();
+        const auto next=picture();QVERIFY(!next.isNull());QVERIFY2(image!=next,op.first);image=next;
+        current=player.snapshot();QCOMPARE(current.state,ThreeFpState::Paused);
+        qInfo()<<op.first<<"elapsed-ms"<<timings.last()<<"from"<<origin<<"actual"<<current.framePts;
+    }
+    QElapsedTimer t;t.start();space();
+    QTRY_VERIFY_WITH_TIMEOUT(player.snapshot().framePts>current.framePts && player.snapshot().swapChainPresents>current.swapChainPresents,8000);
+    const auto resume=t.elapsed();qInfo()<<"resume-ms"<<resume<<"from"<<current.framePts<<"to"<<player.snapshot().framePts;
+    QVERIFY2(plainResume<400 && resume<400,"Resume should display a new picture within 400 ms");
+    QVERIFY2(timings[0]<450 && timings[1]<450,"Adjacent frame navigation exceeded 450 ms");
+    QVERIFY2(timings[2]<1500 && timings[3]<1500,"One-second navigation exceeded 1500 ms");
+}
+
+void checkFrameClickBurst(bool seconds=false) {
+    QFETCH(int,mode);
+    const auto path=qEnvironmentVariable("VSR_JOG_BURST_MEDIA");
+    if(path.isEmpty())QSKIP("Set VSR_JOG_BURST_MEDIA to the 48 fps jog fixture");
+    QSettings settings(configPath(),QSettings::IniFormat);
+    settings.setValue("decode/mode",mode);settings.setValue("basic/autoplay",true);
+    settings.setValue("playback/remember",false);
+    settings.setValue("player/preset",QDir(PresetStore::directory()).filePath("builtin/Anime-5-D3D11.vpy"));
+    settings.sync();
+    PlayerWindow player;player.setWindowFlag(Qt::WindowStaysOnTopHint);
+    player.resize(1280,760);player.move(player.screen()->availableGeometry().center()-player.rect().center());
+    player.show();player.raise();player.activateWindow();
+    QVERIFY(player.openFile(path));
+    QTRY_VERIFY_WITH_TIMEOUT(player.playing_ && player.snapshot().framePts>=1000,15000);
+    const auto hwnd=reinterpret_cast<HWND>(player.winId());
+    ShowWindow(hwnd,SW_SHOW);SetWindowPos(hwnd,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_SHOWWINDOW);
+    const bool verifyDisplay=qEnvironmentVariableIsSet("VSR_VERIFY_JOG_DISPLAY");
+    QTemporaryDir captureDir;
+    QProcess probe;
+    const auto csvPath=captureDir.filePath("screen.csv"),stopPath=captureDir.filePath("stop");
+    const auto externalRoi=qEnvironmentVariable("VSR_JOG_SCREEN_ROI");
+    const auto roi=verifyDisplay?captureDir.filePath("center.txt"):externalRoi;
+    const auto screenCenter=[&]{
+        const auto surface=reinterpret_cast<HWND>(player.pane_->surface()->winId());
+        RECT rect{};GetClientRect(surface,&rect);POINT center{rect.right/2,rect.bottom/2};
+        ClientToScreen(surface,&center);return QPoint(center.x,center.y);
+    };
+    const auto measuredCenter=screenCenter();
+    if(!roi.isEmpty()){
+        POINT center{measuredCenter.x(),measuredCenter.y()};DWORD owner=0;GetWindowThreadProcessId(WindowFromPoint(center),&owner);
+        qInfo()<<"screen-center"<<center.x<<center.y<<"visible-owner"<<owner<<"test-pid"<<GetCurrentProcessId();
+        QCOMPARE(owner,GetCurrentProcessId());
+        QFile file(roi);QVERIFY(file.open(QIODevice::WriteOnly));file.write(QByteArray::number(center.x)+" "+QByteArray::number(center.y));file.close();
+        if(verifyDisplay){
+            probe.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args){args->flags|=CREATE_NO_WINDOW;});
+            probe.start(QDir(QCoreApplication::applicationDirPath()).filePath("vsr_jog_display_probe.exe"),
+                {csvPath,"75",roi,stopPath});
+            QVERIFY(probe.waitForStarted(5000));
+        }
+        QTest::qWait(100);
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(player.playing_ && player.snapshot().framePts>=5500,15000);
+    QTest::keyClick(&player,Qt::Key_Space);QTRY_COMPARE(player.snapshot().state,ThreeFpState::Paused);
+    QCOMPARE(static_cast<int>(player.snapshot().decodeMode),mode);
+    qInfo()<<"jog-ready"<<"decoder"<<mode<<"queued"<<player.snapshot().queuedVideoFrames
+        <<"predecode"<<player.decodePoolFrames_<<"bytes"<<player.decodePoolBytes_<<"direct"<<player.direct_;
+    if(!roi.isEmpty())QCOMPARE(screenCenter(),measuredCenter);
+    const auto ackName=qEnvironmentVariable("VSR_JOG_DISPLAY_ACK");
+    HANDLE mapping=nullptr;
+    if(!ackName.isEmpty()){
+        const auto openMapping=[&]{if(!mapping)mapping=OpenFileMappingW(FILE_MAP_READ,FALSE,reinterpret_cast<LPCWSTR>(ackName.utf16()));return mapping!=nullptr;};
+        QTRY_VERIFY_WITH_TIMEOUT(openMapping(),5000);
+    }
+    const auto observed=mapping?static_cast<const volatile LONG*>(MapViewOfFile(mapping,FILE_MAP_READ,0,0,sizeof(LONG))):nullptr;
+    const auto releaseAck=qScopeGuard([&]{if(observed)UnmapViewOfFile(const_cast<const LONG*>(observed));if(mapping)CloseHandle(mapping);});
+    QVERIFY(ackName.isEmpty() || observed);
+    const int count=seconds?10:200;
+    const int firstDirection=qEnvironmentVariableIsSet("VSR_JOG_REVERSE_FIRST")?-1:1;
+    QList<QPair<qint64,qint64>> intervals;
+    QVector<qint64> secondTargets;
+    bool prompt=true;
+    for(int dir:{firstDirection,-firstDirection}){
+        auto* button=player.findChild<QPushButton*>(seconds?(dir>0?"playerForwardSecond":"playerBackwardSecond"):
+            (dir>0?"playerNextFrame":"playerPreviousFrame"));
+        QVERIFY(button && button->isVisible() && button->isEnabled());
+        auto* window=button->window()->windowHandle();const auto point=window->mapFromGlobal(button->mapToGlobal(button->rect().center()));
+        int clicks=0;const auto connection=connect(button,&QPushButton::clicked,&player,[&]{++clicks;});
+        QVector<qint64> seen;const auto start=player.snapshot();qint64 last=start.framePts;
+        LARGE_INTEGER begin,end;QueryPerformanceCounter(&begin);
+        QElapsedTimer wall;wall.start();qint64 inputMs=0;
+        const LONG firstVisible=observed?*observed:0;
+        while(wall.elapsed()<18000){
+            // In the optional display-throughput run an independent monitor acknowledges
+            // changed desktop pixels. Both modes must still deliver every click within 2 s.
+            const auto visible=observed?*observed:0;
+            if(clicks<count && (!observed || clicks<visible-firstVisible+2) &&
+                wall.nsecsElapsed()>=qint64(clicks)*(observed?9200000:9800000)){
+                QTest::mouseClick(window,Qt::LeftButton,{},point,0);
+                if(clicks==count)inputMs=wall.elapsed();
+            }
+            QCoreApplication::processEvents(QEventLoop::AllEvents,1);
+            const auto s=player.snapshot();if(s.framePts!=last){seen.append(s.framePts);last=s.framePts;}
+            if(clicks==count && s.presentedVideoFrames>=start.presentedVideoFrames+count &&
+                (!seconds || (!player.seekPending_ && player.relativeSeeks_.isEmpty())))break;
+            QThread::msleep(1);
+        }
+        QueryPerformanceCounter(&end);disconnect(connection);
+        intervals.append({begin.QuadPart,end.QuadPart});
+        const auto s=player.snapshot();const auto elapsed=wall.elapsed();
+        qInfo()<<"jog-burst"<<dir<<"clicks"<<clicks<<"input-ms"<<inputMs<<"end-ms"<<elapsed
+            <<"distinct-observed"<<seen.size()<<"presents"<<s.presentedVideoFrames-start.presentedVideoFrames
+            <<"coalesced"<<s.coalescedVideoFrames-start.coalescedVideoFrames<<"pts"<<start.framePts<<s.framePts
+            <<"qpc"<<begin.QuadPart<<end.QuadPart;
+        QCOMPARE(clicks,count);QVERIFY(inputMs>0 && inputMs<=2000);
+        QCOMPARE(s.presentedVideoFrames-start.presentedVideoFrames,quint64(count));
+        QCOMPARE(s.coalescedVideoFrames,start.coalescedVideoFrames);
+        QVERIFY(qAbs((s.framePts-start.framePts)*dir-(seconds?10000:4171))<=(seconds?24:2));
+        // Sampling can miss a snapshot while the GUI thread is descheduled.
+        auto previous=start.framePts;
+        for(auto pts:seen){QVERIFY((pts-previous)*dir>0);previous=pts;}
+        if(seconds){
+            QCOMPARE(seen.size(),count);
+            for(int i=0;i<count;++i)
+                QVERIFY(qAbs((seen[i]-start.framePts)*dir-(i+1)*1000)<=24);
+            seen.prepend(start.framePts);
+            if(secondTargets.isEmpty())secondTargets=seen;
+            else{std::reverse(seen.begin(),seen.end());QCOMPARE(seen,secondTargets);}
+        }
+        prompt &= seconds || elapsed<=2000;
+        QTest::qWait(250);
+    }
+    if(verifyDisplay){
+        QFile stop(stopPath);QVERIFY(stop.open(QIODevice::WriteOnly));stop.close();
+        QVERIFY(probe.waitForFinished(5000));QCOMPARE(probe.exitCode(),0);
+        QFile csv(csvPath);QVERIFY(csv.open(QIODevice::ReadOnly));
+        const auto samples=csv.readAll().split('\n');
+        LARGE_INTEGER frequency;QueryPerformanceFrequency(&frequency);
+        QList<quint64> first;
+        for(const auto& interval:intervals){
+            QList<quint64> sequence;
+            for(const auto& sample:samples){
+                const auto fields=sample.split(',');if(fields.size()!=3)continue;
+                bool ok=false;const auto tick=fields[0].toLongLong(&ok);if(!ok)continue;
+                const auto hash=fields[2].trimmed().toULongLong();
+                if(tick<=interval.first){sequence={hash};continue;}
+                if(tick>interval.second+frequency.QuadPart/6)break;
+                if(sequence.isEmpty() || sequence.back()!=hash)sequence.append(hash);
+            }
+            qInfo()<<"desktop changes"<<sequence.size()-1<<"distinct pictures"<<QSet<quint64>(sequence.begin(),sequence.end()).size();
+            QCOMPARE(sequence.size(),count+1);
+            QCOMPARE(QSet<quint64>(sequence.begin(),sequence.end()).size(),count+1);
+            if(!seconds){
+                if(first.isEmpty())first=sequence;
+                else{std::reverse(sequence.begin(),sequence.end());QCOMPARE(sequence,first);}
+            }
+        }
+    }
+    QVERIFY2(prompt,"Frame presentation fell behind the click burst");
 }

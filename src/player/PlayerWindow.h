@@ -80,6 +80,7 @@ private:
     void drainRelativeSeeks();
     struct RelativeSeek { int keyDirection; qint64 timeDelta; };
     QList<RelativeSeek> relativeSeeks_;
+    qint64 relativeTimeBase_ = -1;
     bool keyframeClockPending_ = false;
     bool handleShortcut(QKeyEvent *event,bool tracksOnly=false);
     void setMinimalMode(bool enabled);
@@ -212,6 +213,7 @@ private:
     quint64 decodePoolBytes_=0;
     unsigned decodePoolFrames_=0;
     int decodePoolStream_=-1;
+    bool decodeSustainedLoad_=false;
     quint64 bitrateProbeEpoch_=0;
     void resetStatistics();
     bool commitFrameEdit();

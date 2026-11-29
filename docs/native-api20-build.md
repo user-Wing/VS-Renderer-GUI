@@ -6,7 +6,7 @@ Qt构建新原生VS源时，用 `cmake -S . -B build/mingw-release -DVSR_FFMPEG_
 
 ## 1.2.0 当前基线
 
-使用上游 IO PR #77 的 `2fb8f25b3f69f3a6cddd1d5ab8c98d748e6d22e9` 和 `patches/3fp-vsp-1.2.0.patch` 构建。脚本会重新生成普通及 SDR 专用着色器。默认呈现后端为 D3D11，在播放器实验设置中可切换为 D3D12。
+使用上游 IO PR #77 的 `2fb8f25b3f69f3a6cddd1d5ab8c98d748e6d22e9` 构建，依次应用 `patches/3fp-vsp-1.2.0.patch` 和 `patches/3fp-vsp-sustained-predecode.patch`，最后应用 `patches/3fp-vsp-av1-jog.patch`，为本地 4K AV1 无音轨素材保留逐帧和连续定位所需的画面。脚本会重新生成普通及 SDR 专用着色器。默认呈现后端为 D3D11，在播放器实验设置中可切换为 D3D12。
 
 ## 1.1.6 历史基线
 
@@ -24,7 +24,11 @@ Qt构建新原生VS源时，用 `cmake -S . -B build/mingw-release -DVSR_FFMPEG_
 | `0 / 非零` | 停用可选预解码，保留解码器引用链和最小两帧按需工作路径 |
 | `非零 / 2..512` | 字节预算与帧数共同限制准入；预算不是预分配目标 |
 
-配置适用于普通 2160p 及以上 CPU 解码。GUI 保留普通 8 帧、尖峰 48 帧及用户 RAM 上限，仅在提交成功后记住配置；暂停、倍速、网络、最小模式等退出适用条件时撤销。缩容立即释放备用池并限制新帧准入，已有队列按顺序播放释放；暂停时已有驻留保留，恢复、seek 或关闭后释放，不能把设置成功解释为进程内存立即降到预算。
+配置适用于普通 2160p 及以上 CPU 解码。GUI 使用常规 8 帧、尖峰最多 48 帧，以及重负载持续前瞻最多 128 帧。8K 直接进入持续前瞻，其他适用分辨率通过视频轨道的已知码率或前瞻 5 秒平均码率达到 100 Mbps 时进入。持续前瞻的总预算上限为 8K 8 GiB、其他分辨率 4 GiB，同时受可用 RAM 和用户设置限制。Native 在稳定播放中按实际帧数与字节预算填队列，起播和跳转预滚仍使用短时间门限。
+
+本地 Matroska 8K AV1 以原速播放且标称至少 45 fps 时，若视频落后至少 350 ms，可丢弃已过时的视频包，从已读到的、接近播放时钟的关键帧重启视频解码。音频队列和媒体时钟沿原时间线继续，跳过的画面计入丢帧。
+
+GUI 仅在提交成功后记住配置，暂停、倍速、网络、最小模式等退出适用条件时撤销。缩容立即释放备用池并限制新帧准入，已有队列按顺序播放释放；暂停时已有驻留保留，恢复、seek 或关闭后释放。
 
 `decodeBufferEffectiveBytes`、`decodeBufferEffectiveQueueFrames`、`decodeBufferResidentQueueBytes` 报告当前生效预算、主队列限帧与已保留队列内存；`decodeBufferPipelineFrames` 和 `decodeBufferMinimumWorkingFrames` 说明必要工作开销。驻留计费包含 frame buffer/side data/opaque_ref，保守重复计费共享引用；不是进程全部内存或解码器内部内存的硬上限。旧 DLL 无策略标识时，零预算请求使用其最小队列；缺少可选导出返回不支持，GUI 保持可重试。
 
@@ -166,3 +170,9 @@ Anime4K 的提前返回分支也必须先清空目标背景，否则缩小视频
 - `tools/stage-ncnn.py --source <VideoEnhancer安装目录> --output build/mingw-release/runtime/ncnn` 整理独立 Python 3.12 与模型；当前 wheel 在进程拆卸时异常，因此每帧子进程在检查推理结果并关闭输出后直接结束，主进程不加载该扩展。21 个推理模型均完成实测，场景识别模型不用于超分。
 - `vsr_shader_precompile <assets/mpv-shaders> <输出目录>` 生成 `mpv-shaders/` 配套字节码与报告，源目录不写入生成物。`tools/stage-shaders.ps1 -CompiledDirectory <输出目录/mpv-shaders>` 将其合入归档；本轮成功 231/915，不能宣称全部 mpv shader 可转换。
 - 单文件采用 VSLITE03 / tar.xz，产物与配置放在独立路径验证；旧版本的 ZIP footer 校验脚本不能用于它。
+
+### 逐帧与连续跳秒的显示回归
+
+在交互桌面上用约 48 fps、至少 17 秒且画面持续变化的本地素材设置 VSR_JOG_BURST_MEDIA。设置 VSR_VERIFY_JOG_DISPLAY=1 后运行 vsr_player_tests.exe frameClickBurst secondClickBurst:HW。播放器测试会检查实际按钮点击、解码时间戳和呈现数，独立的 DXGI 采集进程核对视频中心区域的画面变化及往返顺序。
+
+默认逐帧用例约每 9.8 毫秒点击一次。另设 VSR_JOG_DISPLAY_ACK 为一次运行独有的映射名，可测量桌面反馈下的吞吐，最多允许两个点击等待呈现；两种模式都要求 2 秒内送达 200 次点击。设置 VSR_JOG_REVERSE_FIRST=1 可先测单帧后退。测试窗口须在被测显示器上可见。

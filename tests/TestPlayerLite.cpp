@@ -71,6 +71,12 @@ private:
 #include "PlayerShortcutAcceptance.inc"
 private slots:
     void shortcutCatalogAndMigration(){checkShortcutCatalogAndMigration();}
+    void frameClickBurst_data(){pausedTransport_data();}
+    void frameClickBurst(){checkFrameClickBurst();}
+    void secondClickBurst_data(){pausedTransport_data();}
+    void secondClickBurst(){checkFrameClickBurst(true);}
+    void pausedPictureNavigation_data(){pausedTransport_data();}
+    void pausedPictureNavigation(){checkPausedPictureNavigation();}
     void keyTransport_data(){keyTransportData();}
     void keyTransport(){checkKeyTransport();}
     void exactSeekTargets_data(){exactSeekTargetsData();}

@@ -74,7 +74,7 @@
 
 工作区清理：优先删除历史打包暂存、部署副本和编译中间文件，保留当前 `build/mingw-release`、`dist`、待打包的最新运行时及依赖源码。`build/native-deps-20261115` 被 Native 依赖目录链接引用，不能整体删除。`build/retained-user-files/` 保存清理前提取的配置、VPY、色彩文件、媒体及记录，含 SHA256 清单；它属于保留资料，不是可再生成缓存。
 
-1.1.0 改动入口：`src/app/MainWindowRoutes.cpp` / `RenderRoute.h` 管理处理路；`PlayerDecodeBuffer.cpp` 管理按需软解缓冲（常规8帧、尖峰最多48帧/4GiB，包含解码流水线，预算仅是上限）；`PlayerShortcuts.h` 定义快捷键；`ui/PageTheme.h` 复用页面背景；`assets/ncnn-filter.py` 仅处理 Renderer 单帧，实时 Player 注入跳过标志。AI 音频桥仍为 `PlayerAiSubtitles.cpp`，包说明见 [组件指南](assets/ai-subtitles/README.md)。
+1.1.0 改动入口：`src/app/MainWindowRoutes.cpp` / `RenderRoute.h` 管理处理路；`PlayerDecodeBuffer.cpp` 管理 2160p 及以上软解缓冲，常规 8 帧、尖峰最多 48 帧/4 GiB，持续前瞻最多 128 帧，8K 上限 8 GiB，其他适用分辨率上限 4 GiB。Native 关键帧追赶、准入与打包入口见 [缓冲契约](docs/native-api20-build.md#native-安全与缓冲契约)；`PlayerShortcuts.h` 定义快捷键；`ui/PageTheme.h` 复用页面背景；`assets/ncnn-filter.py` 仅处理 Renderer 单帧，实时 Player 注入跳过标志。AI 音频桥仍为 `PlayerAiSubtitles.cpp`，包说明见 [组件指南](assets/ai-subtitles/README.md)。
 
 ## 5. UI 地图
 
@@ -155,7 +155,7 @@ Native 高风险集中于 `.deps/fff-vsp-120/FFF.Native/3FP/Core/PlayerSession.c
 
 1. 明确变更范围，复现问题；修改相关模块，构建并运行对应测试。测试选择与结果写入 [版本测试台账](development/validation.md)，步骤见 [构建](docs/dependencies.md) / [测量](docs/performance-debugging.md)。
 2. Native 用 API20 固定脚本和补丁；历史 API14/18 脚本只用于对应基线。GUI 使用 CMake preset。
-3. 1.2.0 本机 Full 目录为 `dist/VS-GUI-Full`。单文件从 `build/playerlite-runtime-1.2.0` 暂存生成，成品为 `dist/VS-Player.exe`；Full 发布附件为 `dist/1.2.0.7z`。两者的可写配置都在各自程序旁的 `config/`。
+3. 1.2.1 本机 Full 目录为 `dist/VS-GUI-Full`。单文件从 `build/playerlite-runtime-1.2.1` 暂存生成，成品为 `dist/VS-Player.exe`；Full 发布附件为 `dist/1.2.1.7z`。两者的可写配置都在各自程序旁的 `config/`。每次交付都把已验证的程序文件合并到当前安装，保留用户配置与自定义内容。Full 压缩包的唯一顶层目录固定为 `VS-GUI-Full`。
 4. 使用 `package-portable.ps1` 生成 Full。单文件脚本 `package-playerlite-single.ps1` 从当前版本暂存生成 Fast LZMA2 压缩的 7z 载荷，`playerlite-launcher.c` 调用 Windows `tar.exe` 解包。两种发行均排除用户主题和配置。完整流程见 [便携更新](docs/portable-updates.md)。
 5. 解压、依赖、启动、配置和清单验证后才可报告包完成；源码推送、草稿、附件上传、正式发布分别记录，需要相应任务授权。
 
@@ -163,15 +163,15 @@ Native 高风险集中于 `.deps/fff-vsp-120/FFF.Native/3FP/Core/PlayerSession.c
 
 ## 10. 当前状态
 
-当前源码版本 **1.2.0**。截图颜色入口为 `ScreenshotColor.h`、`DesktopCapture.cpp`、`ScreenshotPng.h` 和 `ImageHdrSurface.cpp`；视频源帧截图入口保持既有行为。WGC 编译需要 MSVC C++ 工具和 Windows SDK C++/WinRT（`tools/build-wgc.ps1`），运行仅依赖系统 Windows API；`VSR_BUILD_WGC_BRIDGE=OFF` 可仅构建 DXGI/传统回退。实际 HDR/ACM/DPI/多 GPU 覆盖需另行实机验收。
+当前源码版本 **1.2.1**。截图颜色入口为 `ScreenshotColor.h`、`DesktopCapture.cpp`、`ScreenshotPng.h` 和 `ImageHdrSurface.cpp`；视频源帧截图入口保持既有行为。WGC 编译需要 MSVC C++ 工具和 Windows SDK C++/WinRT（`tools/build-wgc.ps1`），运行仅依赖系统 Windows API；`VSR_BUILD_WGC_BRIDGE=OFF` 可仅构建 DXGI/传统回退。实际 HDR/ACM/DPI/多 GPU 覆盖需另行实机验收。
 
-本地 1.2.0 Full 已部署至 `dist/VS-GUI-Full/`，这是桌面 Renderer 和 Player 快捷方式使用的目录。公开教程、论坛发布、Cube 和 Explorer 缩略图的验收见 [版本测试台账](development/validation.md)。
+本地 1.2.1 Full 已部署至 `dist/VS-GUI-Full/`，这是桌面 Renderer 和 Player 快捷方式使用的目录。公开教程、论坛发布、Cube 和 Explorer 缩略图的验收见 [版本测试台账](development/validation.md)。
 
 本地原生内核以主线 `5efa9fc` 和 IO PR #77 为基线，固定检出、补丁和构建步骤见 [原生内核构建](docs/native-api20-build.md)。RAW 图片通过 LibRaw 开发为 16 位 RGB。
 
 VSP Native 的安全/生命周期修复、可恢复丢帧和预算策略在 `patches/3fp-vsp-upstream-20261115.patch`；GUI 预测与失败重试入口为 `src/player/PlayerDecodeBuffer.cpp`。预算零值、缩容驻留、旧 DLL 降级、可信外部帧契约及隔离回归命令见 [Native 构建指南](docs/native-api20-build.md#native-安全与缓冲契约)。构建候选不自动更新安装目录。
 
-Anime4K 收敛为六档并迁移旧配置。生产 Native 必须关闭 `SecurityRegressionTests` 并检查不存在测试注入导出；Full 打包默认排除私有 OpenNGU 素材，本次 1.2.0 经授权随两个附件分发。实际发布状态以两端远端附件及哈希核验为准，流程见 [便携更新](docs/portable-updates.md)。
+Anime4K 收敛为六档并迁移旧配置。生产 Native 必须关闭 `SecurityRegressionTests` 并检查不存在测试注入导出；Full 打包默认排除私有 OpenNGU 素材，本次 1.2.1 经授权随两个附件分发。实际发布状态以两端远端附件及哈希核验为准，流程见 [便携更新](docs/portable-updates.md)。
 
 ## 11. 故障排查
 

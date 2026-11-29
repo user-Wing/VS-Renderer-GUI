@@ -12,20 +12,34 @@
 #include <cmath>
 
 namespace vsr {
+namespace {
+constexpr quint64 SustainedVideoBitRate = 100'000'000;
+constexpr unsigned SustainedDecodeFrames = 128;
+}
+
 void PlayerWindow::updateDecodeBuffer(){
     if(bufferTimer_.isValid() && bufferTimer_.elapsed()<500)return;bufferTimer_.restart();
     const auto snap=clock_->snapshot();
     const auto resetPrediction=[&]{
-        ++bitrateProbeEpoch_;decodeBurstFrom_=decodeBurstUntil_=0;bitrateTimer_.invalidate();
+        ++bitrateProbeEpoch_;decodeBurstFrom_=decodeBurstUntil_=0;decodeSustainedLoad_=false;bitrateTimer_.invalidate();
         if(bitrateProbe_){
             auto *probe=bitrateProbe_;bitrateProbe_=nullptr;probe->disconnect(this);
             if(probe->state()==QProcess::NotRunning)probe->deleteLater();
             else {connect(probe,&QProcess::finished,probe,&QObject::deleteLater);probe->kill();}
         }
     };
+    bool jogVideo=false;
+    if(snap.videoWidth>=3840 && snap.videoWidth<7680 && snap.selectedAudioStream<0){
+        for(const auto& entry:media_.value("streams").toArray()){
+            const auto stream=entry.toObject();
+            if(stream.value("index").toInt(-1)==snap.selectedVideoStream){
+                jogVideo=stream.value("codec").toString()=="av1";break;
+            }
+        }
+    }
     const bool applicable=ready_ && direct_ && !imageMode_ && !minimalMode_ && !networkSource() &&
-        snap.videoHeight>=2160 && snap.videoWidth>0 && snap.decodeMode==1 &&
-        snap.state==ThreeFpState::Playing && !seekPending_ && snap.playbackRate==1.0;
+        snap.videoHeight>=2160 && snap.videoWidth>0 && (snap.decodeMode==1 || jogVideo) &&
+        (snap.state==ThreeFpState::Playing || (jogVideo && snap.state==ThreeFpState::Paused)) && (jogVideo || !seekPending_) && snap.playbackRate==1.0;
     if(!applicable || snap.timelineGeneration!=decodePoolGeneration_ || snap.selectedVideoStream!=decodePoolStream_){
         resetPrediction();decodePoolStream_=snap.selectedVideoStream;
         decodePoolGeneration_=snap.timelineGeneration;
@@ -34,30 +48,47 @@ void PlayerWindow::updateDecodeBuffer(){
         if((decodePoolBytes_ || decodePoolFrames_) && clock_->setDecodeBuffer(0,0)){decodePoolBytes_=0;decodePoolFrames_=0;}
         return;
     }
+    if(!decodeSustainedLoad_){
+        for(const auto &entry:media_.value("streams").toArray()){
+            const auto stream=entry.toObject();
+            if(stream.value("index").toInt(-1)==snap.selectedVideoStream){
+                decodeSustainedLoad_=stream.value("bitRate").toDouble()>=SustainedVideoBitRate;
+                break;
+            }
+        }
+    }
     MEMORYSTATUSEX memory{};memory.dwLength=sizeof(memory);if(!GlobalMemoryStatusEx(&memory))return;
     const quint64 appBudget=memory.ullTotalPhys*std::clamp(settings_->value("performance/ram",50).toInt(),1,100)/100;
     quint64 bytes=appBudget/2;
     const auto chosen=settings_->value("performance/bufferMiB",0).toULongLong();if(chosen)bytes=qMin(bytes,qMin(chosen,bytes/1048576)*1048576);
     const quint64 frameBytes=quint64(snap.videoWidth)*snap.videoHeight*6; // Conservative 16-bit 4:4:4 estimate; Native charges actual strides/pipeline.
-    const quint64 resident=qMin(decodePoolBytes_,quint64(snap.queuedVideoFrames)*frameBytes);
+    const auto measuredResident=media_.value("decodeBufferResidentQueueBytes");
+    const quint64 resident=qMin(decodePoolBytes_,measuredResident.isDouble() ?
+        static_cast<quint64>(measuredResident.toDouble()) : quint64(snap.queuedVideoFrames)*frameBytes);
     bytes=qMin(bytes,memory.ullAvailPhys*3/4+resident);
     const quint64 used=usage_.memoryMiB*1048576,other=used>resident?used-resident:0;
     bytes=qMin(bytes,appBudget>other?appBudget-other:0);
     const bool enabled=settings_->value("performance/predecode",true).toBool();
     if(!enabled || !bytes)resetPrediction();
+    // 8K workloads can drain the short queue even when whole-file bitrate is low.
+    const bool sustained=enabled && (jogVideo || snap.videoWidth>=7680 || snap.videoHeight>=4320 || decodeSustainedLoad_);
     const bool burst=enabled && snap.position100ns>=decodeBurstFrom_ && snap.position100ns<decodeBurstUntil_;
-    const unsigned frames=enabled?(burst?48u:8u):2u;
+    const unsigned frames=enabled?(jogVideo?240u:sustained?SustainedDecodeFrames:burst?48u:8u):2u;
     const auto pipeline=quint64(qMax(0,media_.value("videoDecoderDelayFrames").toInt()));
     // The configured RAM percentage is a ceiling, never a reservation target.
     bytes=qMin(bytes,frameBytes*(frames+pipeline+1));
-    if(burst)bytes=qMin(bytes,quint64(4)*1024*1024*1024);
+    if(sustained){
+        const quint64 capGiB=jogVideo?12:snap.videoWidth>=7680 || snap.videoHeight>=4320 ? 8 : 4;
+        bytes=qMin(bytes,capGiB*1024*1024*1024);
+    }
+    else if(burst)bytes=qMin(bytes,quint64(4)*1024*1024*1024);
     // Older DLLs interpret zero bytes as the default pool. One byte gives them
     // their minimum demand queue without accidentally enabling a large pool.
     if(!bytes && media_.value("decodeBufferPolicyVersion").toInt()<2)bytes=1;
     if(bytes!=decodePoolBytes_ || frames!=decodePoolFrames_){
         if(clock_->setDecodeBuffer(bytes,frames)){decodePoolBytes_=bytes;decodePoolFrames_=frames;}
     }
-    if(!enabled || !bytes || !media_.contains("timelineOrigin100ns") || snap.selectedVideoStream<0 ||
+    if(!enabled || !bytes || sustained || !media_.contains("timelineOrigin100ns") || snap.selectedVideoStream<0 ||
         bitrateProbe_ || (bitrateTimer_.isValid() && bitrateTimer_.elapsed()<5000))return;
     bitrateTimer_.restart();const auto path=source_;const auto at=snap.position100ns;const auto generation=snap.timelineGeneration;
     const auto stream=snap.selectedVideoStream;const auto epoch=bitrateProbeEpoch_;
@@ -91,6 +122,16 @@ void PlayerWindow::updateDecodeBuffer(){
             for(const auto &field:line.split('|')){if(field.startsWith("pts_time="))pts=field.mid(9).toDouble(&timeOk)-origin;if(field.startsWith("size="))size=field.mid(5).toULongLong(&sizeOk);}
             if(timeOk && sizeOk && std::isfinite(pts) && pts>=0 && pts>=at/1e7 && pts<=at/1e7+30 && pts<9e11 &&
                 size<=quint64(INT_MAX) && seconds[qint64(pts)]<=UINT64_MAX-size)seconds[qint64(pts)]+=size;
+        }
+        constexpr qint64 rateWindow = 5;
+        for(auto it=seconds.cbegin();it!=seconds.cend() && it.key()+rateWindow<=at/1e7+30;++it){
+            if(it.key()<std::ceil(at/1e7) || !seconds.contains(it.key()+rateWindow-1))continue;
+            quint64 windowBytes=0;
+            for(qint64 offset=0;offset<rateWindow;++offset)windowBytes+=seconds.value(it.key()+offset);
+            if(windowBytes*8>=SustainedVideoBitRate*rateWindow){
+                decodeSustainedLoad_=true;
+                return;
+            }
         }
         if(average>0)for(auto it=seconds.cbegin();it!=seconds.cend();++it)if(double(it.value())*8>average*2.5){
             const auto begin=qMax(qint64(0),(it.key()-15)*10000000),end=(it.key()+2)*10000000;

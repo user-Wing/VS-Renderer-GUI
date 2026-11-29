@@ -1,0 +1,644 @@
+diff --git a/FFF.Native/3FP/Core/PlayerSession.cpp b/FFF.Native/3FP/Core/PlayerSession.cpp
+--- a/FFF.Native/3FP/Core/PlayerSession.cpp
++++ b/FFF.Native/3FP/Core/PlayerSession.cpp
+@@ -25,6 +25,9 @@
+ #include "3FP/Prefetch/PrefetchService.h"
+ #include "3FP/Core/DecodeDeviceSelection.h"
+ #include <tlhelp32.h>
++#include <d3d11.h>
++#include <dxgi1_4.h>
++#include <wrl/client.h>
+ 
+ extern "C" {
+ #include <libswscale/swscale.h>
+@@ -45,6 +48,7 @@
+ #include <libavutil/frame.h>
+ #include <libavutil/buffer.h>
+ #include <libavutil/hwcontext.h>
++#include <libavutil/hwcontext_d3d11va.h>
+ #include <libavutil/imgutils.h>
+ #include <libavutil/mastering_display_metadata.h>
+ #include <libavutil/spherical.h>
+@@ -1660,10 +1664,15 @@
+ 
+ std::size_t PlayerSession::VideoQueueLimit() const noexcept {
+     const auto pipelineFrames = VideoQueuePipelineReservation();
+-    const bool configured=configuredPoolFrames_ && videoDecoder_ && !videoDecoder_->hw_device_ctx && videoDecoder_->height>=2160 && !staticImage_ && !animatedImage_;
++    const bool configured=configuredPoolFrames_ && videoDecoder_ && (!videoDecoder_->hw_device_ctx || CanJogVideo()) && videoDecoder_->height>=2160 && !staticImage_ && !animatedImage_;
+     // Zero bytes with a nonzero frame cap disables optional predecode. The
+     // decoder's reference pipeline and the two-frame demand path still exist.
+     if(configured && configuredPoolBytes_==0)return MinimumMemoryBoundVideoFrames;
++    if (configured && CanJogVideo() && videoDecoder_->hw_device_ctx) {
++        const auto bytes = av_image_get_buffer_size(videoDecoder_->sw_pix_fmt,videoDecoder_->width,videoDecoder_->height,64);
++        if (bytes > 0) return std::clamp<std::size_t>(configuredPoolBytes_/2/bytes,
++            MinimumMemoryBoundVideoFrames, std::max<std::size_t>(configuredPoolFrames_,MinimumMemoryBoundVideoFrames));
++    }
+     const auto singleRoute = SingleRouteProfileActive();
+     // docs/108 V-01: while the ledger is live it owns the budget. With
+     // FFF3FP_MEMARB=0 nothing is attached, grantBytes stays 0 and this function
+@@ -1742,7 +1751,7 @@
+         }
+     }
+     const auto originalLimit = VideoFrameQueueLimit(videoFrameQueue_, pipelineFrames,
+-        !staticImage_ && !animatedImage_, configured ? configuredPoolBytes_ : budgetBytes, configured ? configuredPoolFrames_ : frameCap,
++        !staticImage_ && !animatedImage_, configured ? configuredPoolBytes_ / (CanJogVideo() ? 2 : 1) : budgetBytes, configured ? configuredPoolFrames_ : frameCap,
+         hardwareBudget, hardwareCap, singleRoute);
+     const auto limit = std::max(MinimumMemoryBoundVideoFrames,
+         originalLimit - std::min(originalLimit - 1, static_cast<std::size_t>(softwareVideoOutputLimit_ - 1)));
+@@ -2254,7 +2263,7 @@
+     // their short time budget, including when RAM permits a large queue.
+     const bool deepLead = !playbackPreroll_ && configuredPoolFrames_ > MaxQueuedVideoFrames &&
+         configuredPoolBytes_ != 0 && queueLimit > MaxQueuedVideoFrames &&
+-        videoDecoder_ && !videoDecoder_->hw_device_ctx && videoDecoder_->height >= 2160;
++        videoDecoder_ && (!videoDecoder_->hw_device_ctx || CanJogVideo()) && videoDecoder_->height >= 2160;
+     return !deepLead && videoFrameQueue_.size() >= MinimumQueuedVideoFrames &&
+         VideoFramePosition(videoFrameQueue_.back()) - ClockPosition() >= performance_.VideoLookAhead100ns();
+ }
+@@ -2526,16 +2535,17 @@
+ FFFResult PlayerSession::Pause() noexcept {
+     if (state_.load() != FFF3FPState::Playing) return FFFResult::InvalidState;
+     Enqueue([this] {
+-        snapshot_.position100ns = ClockPosition();
++        snapshot_.position100ns = CanJogVideo() && snapshot_.framePts != AV_NOPTS_VALUE ?
++            StreamTimestampPosition100ns(format_,videoStream_,snapshot_.framePts) : ClockPosition();
+         // A pause leaves the current texture on screen. Future decoded pictures are
+         // pure residency until resume; keep only the next frame so resume is cheap
+         // while an 8K 10-bit session stops holding several 50-100 MB pictures.
+-        TrimQueuedVideoForPause();
++        if (!CanJogVideo()) TrimQueuedVideoForPause();
+         // The visible queue is only half the residency. A single-route software
+         // decoder also pins its DPB (8 frame threads × ~25 MB on 4K10), so release
+         // that context once the queue is trimmed; resume reopens it locally and
+         // re-primes the current GOP with a seek.
+-        ReleaseSoftwareVideoDecoderForPause();
++        if (!CanJogVideo()) ReleaseSoftwareVideoDecoderForPause();
+         // PumpPlayback only runs in Playing, so while paused the audio borrow's 5 s expiry
+         // is never reconciled (it would otherwise wait until the first tick after resume).
+         // Settle any expired/drained borrow here, before the renderer suspends, so the
+@@ -2774,7 +2784,9 @@
+                 continue;
+             }
+         }
+-        const auto seeked = DoSeek(target, -1, true, true);
++        const bool localJog = std::abs(target - snapshot_.position100ns) <= TicksPerSecond + TicksPerSecond/10 &&
++            JogTo(target, 0);
++        const auto seeked = localJog ? FFFResult::Success : DoSeek(target, -1, true, true);
+         if (closeRequested_.load(std::memory_order_acquire)) {
+             cancelForClose();
+             return;
+@@ -2793,7 +2805,7 @@
+             seekProfileStartTick_ = 0;
+             return;
+         }
+-        if (state_.load() != FFF3FPState::Playing && rawStill_ == nullptr)
++        if (!localJog && state_.load() != FFF3FPState::Playing && rawStill_ == nullptr)
+             DecodeUntilSeekTarget();
+         if (CoalescedSeekSuperseded()) {
+             std::int64_t nextTarget = -1;
+@@ -2906,7 +2918,206 @@
+     return Enqueue([this, direction] { DoStepFrame(direction); }) ? FFFResult::Success : FFFResult::NativeFailure;
+ }
+ 
++bool PlayerSession::CanJogVideo() const noexcept {
++    return videoDecoder_ && videoDecoder_->codec_id == AV_CODEC_ID_AV1 && videoDecoder_->width >= 3840 &&
++        videoDecoder_->width < 7680 && !staticImage_ && !animatedImage_ && !networkInput_ && !growingInput_ &&
++        !disc_ && !clockOnly_.load() && audioStream_ < 0 && !externalFormat_ && auxStream_ < 0 &&
++        format_ && std::string_view(format_->iformat->name) == "matroska,webm";
++}
++
++// Decoder texture arrays cannot be retained indefinitely. Keep independent copies
++// on the decoding device while its working-set budget allows, then spill to RAM.
++bool PlayerSession::CacheJogFrame(AVFrame* dest, const AVFrame* source) {
++    if (source->format != AV_PIX_FMT_D3D11 || !source->hw_frames_ctx)
++        return DownloadJogFrame(dest,source);
++    const auto* frames = reinterpret_cast<const AVHWFramesContext*>(source->hw_frames_ctx->data);
++    auto* device = static_cast<AVD3D11VADeviceContext*>(frames->device_ctx->hwctx);
++    if (!jogTexturePool_) {
++        auto* pool = av_hwframe_ctx_alloc(frames->device_ref);
++        if (!pool) return DownloadJogFrame(dest,source);
++        auto* ctx = reinterpret_cast<AVHWFramesContext*>(pool->data);
++        ctx->format = frames->format; ctx->sw_format = frames->sw_format;
++        ctx->width = frames->width; ctx->height = frames->height;
++        if (av_hwframe_ctx_init(pool) < 0) { av_buffer_unref(&pool); return DownloadJogFrame(dest,source); }
++        jogTexturePool_ = pool;
++        Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
++        Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
++        Microsoft::WRL::ComPtr<IDXGIAdapter3> budget;
++        DXGI_QUERY_VIDEO_MEMORY_INFO memory{};
++        if (SUCCEEDED(device->device->QueryInterface(IID_PPV_ARGS(&dxgi))) &&
++            SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter.As(&budget)) &&
++            SUCCEEDED(budget->QueryVideoMemoryInfo(0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&memory)) &&
++            memory.Budget > memory.CurrentUsage) {
++            const auto bytes = av_image_get_buffer_size(frames->sw_format,frames->width,frames->height,64);
++            if (bytes > 0) jogTextureLimit_ = std::min<std::size_t>(160,(memory.Budget-memory.CurrentUsage)/2/bytes);
++        }
++    }
++    const auto* ctx = reinterpret_cast<const AVHWFramesContext*>(jogTexturePool_->data);
++    if (ctx->device_ctx != frames->device_ctx || ctx->width != frames->width ||
++        ctx->height != frames->height || ctx->sw_format != frames->sw_format ||
++        av_buffer_get_ref_count(jogTexturePool_) > std::min(jogTextureLimit_,jogHistoryLimit_) ||
++        av_hwframe_get_buffer(jogTexturePool_,dest,0) < 0)
++        return DownloadJogFrame(dest,source);
++    device->lock(device->lock_ctx);
++    device->device_context->CopySubresourceRegion(reinterpret_cast<ID3D11Texture2D*>(dest->data[0]),
++        static_cast<UINT>(reinterpret_cast<uintptr_t>(dest->data[1])),0,0,0,
++        reinterpret_cast<ID3D11Texture2D*>(source->data[0]),
++        static_cast<UINT>(reinterpret_cast<uintptr_t>(source->data[1])),nullptr);
++    device->unlock(device->lock_ctx);
++    dest->width = source->width; dest->height = source->height;
++    return av_frame_copy_props(dest,source) >= 0;
++}
++
++bool PlayerSession::DownloadJogFrame(AVFrame* dest, const AVFrame* source) {
++    if (!source->hw_frames_ctx) return false;
++    const auto* frames = reinterpret_cast<const AVHWFramesContext*>(source->hw_frames_ctx->data);
++    const auto fmt = frames->sw_format;
++    const auto bytes = av_image_get_buffer_size(fmt, frames->width, frames->height, 64);
++    if (bytes <= 0) return false;
++    if (!jogPixelPool_ || jogPixelBytes_ != bytes) {
++        av_buffer_pool_uninit(&jogPixelPool_);
++        jogPixelPool_ = av_buffer_pool_init(bytes,nullptr);
++        jogPixelBytes_ = bytes;
++    }
++    if (!jogPixelPool_ || !(dest->buf[0] = av_buffer_pool_get(jogPixelPool_))) return false;
++    av_image_fill_arrays(dest->data,dest->linesize,dest->buf[0]->data,fmt,frames->width,frames->height,64);
++    dest->format = fmt; dest->width = source->width; dest->height = source->height;
++    return av_hwframe_transfer_data(dest,source,0) >= 0 && av_frame_copy_props(dest,source) >= 0;
++}
++
++void PlayerSession::RememberJogFrame(AVFrame* frame) {
++    if (!jogHistory_.empty() && VideoFramePosition(jogHistory_.back()) >= VideoFramePosition(frame)) return;
++    AVFrame* copy = nullptr;
++    if (IsHardwareFrame(frame) && !(jogTexturePool_ && frame->hw_frames_ctx &&
++        frame->hw_frames_ctx->data == jogTexturePool_->data)) {
++        // Keeping decoder surfaces alive can exhaust the driver's reference pool.
++        copy = av_frame_alloc();
++        if (copy && !DownloadJogFrame(copy,frame))
++            av_frame_free(&copy);
++    } else copy = av_frame_clone(frame);
++    if (!copy) return;
++    jogHistory_.push_back(copy);
++    while (jogHistory_.size() > jogHistoryLimit_) {
++        auto* oldest = jogHistory_.front(); jogHistory_.pop_front(); av_frame_free(&oldest);
++    }
++}
++
++// Move a paused video-only decoder without losing its reference pictures. Rewound
++// frames go back on the playback queue, so Play continues from exactly this cursor.
++bool PlayerSession::JogTo(const std::int64_t target, const int direction) {
++    if (state_.load() != FFF3FPState::Paused || !CanJogVideo() || snapshot_.framePts == AV_NOPTS_VALUE)
++        return false;
++    lastJogMs_ = GetTickCount64();
++    const auto jogStart = std::chrono::steady_clock::now();
++    const auto queuedOnEntry = videoFrameQueue_.size();
++    const auto here = StreamTimestampPosition100ns(format_, videoStream_, snapshot_.framePts);
++    const auto rate = av_guess_frame_rate(format_, format_->streams[videoStream_], nullptr);
++    if (rate.num <= 0 || rate.den <= 0) return false;
++    // Confirm the real display timestamps, including VFR and AV1 show-existing frames.
++    const auto estimate = av_rescale_q(std::max(target, here), AVRational{1,int(TicksPerSecond)}, av_inv_q(rate));
++    if (estimate > 4096 + static_cast<std::int64_t>(av1FrameIndex_ ? av1FrameIndex_->pts.size() : 0)) return false;
++    (void)IndexedAv1Timestamp(std::max<std::int64_t>(0,estimate)+4);
++    if (!av1FrameIndex_) return false;
++    const auto& pts = av1FrameIndex_->pts;
++    auto it = std::lower_bound(pts.begin(),pts.end(),snapshot_.framePts);
++    if (it == pts.end() || *it != snapshot_.framePts) return false;
++    if (direction) {
++        if ((direction < 0 && it == pts.begin()) || (direction > 0 && it+1 == pts.end())) return false;
++        it += direction;
++    } else {
++        it = std::lower_bound(pts.begin(),pts.end(),target,[&](auto ts,auto t){
++            return StreamTimestampPosition100ns(format_,videoStream_,ts) < t;
++        });
++        if (it == pts.end()) return false;
++    }
++    const auto dest = StreamTimestampPosition100ns(format_,videoStream_,*it);
++    if (dest < here && (jogHistory_.empty() || VideoFramePosition(jogHistory_.front()) > dest)) {
++        if (!direction) return false;
++        if (DoSeek(dest, -1, true) != FFFResult::Success) return false;
++        DecodeUntilSeekTarget();
++        return true;
++    }
++    while (!jogHistory_.empty() && VideoFramePosition(jogHistory_.back()) >= dest) {
++        videoFrameQueue_.push_front(jogHistory_.back());
++        jogHistory_.pop_back();
++    }
++    if (!playbackPacket_) playbackPacket_ = av_packet_alloc();
++    if (!playbackPacket_) return false;
++    jogFeeding_ = true;
++    jogDiscardBefore_ = direction ? -1 : dest;
++    while (!closeRequested_.load() && !terminate_ && !CoalescedSeekSuperseded()) {
++        if (dest > here && !videoDecoder_->hw_device_ctx && videoFrameQueue_.size() < std::min<std::size_t>(jogHistoryLimit_,48) &&
++            !SoftwareVideoInputFull() && !demuxEnded_) {
++            // Keep the software worker decoding the next packets while this picture
++            // is rendered. The demux thread, decoder worker and presenter stay ordered.
++            if (!pendingVideoPackets_.empty()) {
++                auto* packet = pendingVideoPackets_.front(); pendingVideoPackets_.pop_front();
++                pendingVideoPacketBytes_ -= static_cast<std::size_t>(std::max(packet->size,0));
++                QueueSoftwareVideoDecode(packet); av_packet_free(&packet);
++            } else {
++                const int read = ReadSeekPacket();
++                if (read == 0 && playbackPacket_->stream_index == videoStream_)
++                    QueueSoftwareVideoDecode(playbackPacket_);
++                if (read == AVERROR_EOF) { demuxEnded_ = true; QueueSoftwareVideoDecode(nullptr); }
++                if (read < 0 && read != AVERROR_EOF && read != AVERROR(EAGAIN)) break;
++            }
++        }
++        if (!CollectSoftwareVideoFrame()) break;
++        if (videoFrameQueue_.empty()) {
++            if (SoftwareVideoDecodePending()) { Sleep(1); continue; }
++            if (!videoDecoder_->hw_device_ctx && !demuxEnded_) continue;
++            if (!pendingVideoPackets_.empty()) { DecodePendingPacket(true); continue; }
++            const int result = ReadSeekPacket();
++            if (result == AVERROR(EAGAIN)) { Sleep(1); continue; }
++            if (result < 0 && result != AVERROR_EOF) break;
++            if (result == AVERROR_EOF || playbackPacket_->stream_index == videoStream_)
++                DecodePacket(videoDecoder_, result < 0 ? nullptr : playbackPacket_, true, format_);
++            av_packet_unref(playbackPacket_);
++            if (result < 0 && videoFrameQueue_.empty()) break;
++            continue;
++        }
++        auto* frame = videoFrameQueue_.front();
++        const auto at = VideoFramePosition(frame);
++        if (at > dest) break; // A playback drop left a gap. Use the indexed demux seek.
++        videoFrameQueue_.pop_front();
++        if (at == dest) {
++            const auto readyTime = std::chrono::steady_clock::now();
++            while (videoRenderer_.ManualFrameAwaitingSubmission() && !closeRequested_.load() &&
++                std::chrono::steady_clock::now()-readyTime < std::chrono::milliseconds(250) &&
++                !terminate_ && !videoRenderer_.DeviceRecoveryRequested()) Sleep(1);
++            videoRenderer_.PrepareManualFrame();
++            ++snapshot_.timelineGeneration;
++            NoteTapGeneration();
++            seekTarget100ns_ = dest;
++            seekTargetFrame_ = std::distance(pts.begin(),it);
++            ResetClock(dest);
++            const auto renderTime = std::chrono::steady_clock::now();
++            PresentVideoFrame(frame,format_);
++            if (SeekProfileEnabled()) {
++                LARGE_INTEGER now;QueryPerformanceCounter(&now);
++                std::fprintf(stderr,"[jog] pts=%lld qpc=%lld queued=%zu history=%zu decode=%.2f wait=%.2f render=%.2f\n",
++                    static_cast<long long>(snapshot_.framePts),now.QuadPart,queuedOnEntry,jogHistory_.size(),
++                    std::chrono::duration<double,std::milli>(readyTime-jogStart).count(),
++                    std::chrono::duration<double,std::milli>(renderTime-readyTime).count(),ElapsedMs(renderTime,std::chrono::steady_clock::now()));
++            }
++            av_frame_free(&frame);
++            jogFeeding_ = false;jogDiscardBefore_ = -1;
++            lastJogMs_ = GetTickCount64();
++            return true;
++        }
++        RememberJogFrame(frame);
++        av_frame_free(&frame);
++    }
++    jogFeeding_ = false;jogDiscardBefore_ = -1;
++    return false;
++}
++
+ void PlayerSession::DoStepFrame(const std::int32_t direction) {
++    if (JogTo(snapshot_.position100ns, direction)) {
++        Emit(FFF3FPEvent::OperationCompleted, "{\"operation\":\"step-frame\",\"direction\":" +
++            std::to_string(direction) + ",\"position100ns\":" + std::to_string(snapshot_.position100ns) + "}");
++        return;
++    }
+     if (format_ == nullptr || videoStream_ < 0 || (videoDecoder_ == nullptr && !videoDecoderReleasedForPause_)) return;
+     SuspendAudioRenderer(true);
+     if (softwareReferenceOnly_ || softwareRealtimeActive_ || videoSkipRung_ || appliedSkipRung_) {
+@@ -4081,7 +4292,20 @@
+     if(frames>512 || bytes>128ull*1024*1024*1024 || (bytes && frames<2))return FFFResult::InvalidArgument;
+     Enqueue([this,bytes,frames]{
+         if(configuredPoolBytes_==bytes && configuredPoolFrames_==frames)return;
++        if (bytes < configuredPoolBytes_) {
++            av_buffer_pool_uninit(&jogPixelPool_);
++            av_buffer_unref(&jogTexturePool_);jogTextureLimit_=0;
++        }
+         configuredPoolBytes_=bytes;configuredPoolFrames_=frames;
++        if (CanJogVideo()) {
++            const auto frameBytes = jogHistory_.empty() ?
++                static_cast<std::size_t>(videoDecoder_->width) * videoDecoder_->height * 6 :
++                EstimateDecodedFrameBytes(jogHistory_.back());
++            jogHistoryLimit_ = frameBytes ? std::clamp<std::size_t>(bytes / 2 / frameBytes, 2, 240) : 2;
++            while (jogHistory_.size() > jogHistoryLimit_) {
++                auto* oldest = jogHistory_.front(); jogHistory_.pop_front(); av_frame_free(&oldest);
++            }
++        }
+         // Keep queued pictures in order. Lower admission immediately; resident
+         // pictures drain during playback instead of being silently discarded.
+         for(auto* frame:videoFramePool_)av_frame_free(&frame);
+@@ -5095,9 +5319,19 @@
+     workerThreadId_ = GetCurrentThreadId();
+     for (;;) {
+         Command command;
++        // Use the gaps between manual clicks to refill the hardware read-ahead.
++        // A command always wins over another packet and no preview is presented.
++        const bool canRefillJog = state_.load() == FFF3FPState::Paused && CanJogVideo() &&
++            configuredPoolFrames_ > MaxQueuedVideoFrames &&
++            !demuxEnded_ && seekTarget100ns_ < 0 && seekTargetFrame_ < 0 && !keyframeSeekPending_ &&
++            playbackPacket_ && videoFrameQueue_.size() < std::min<std::size_t>(jogHistoryLimit_,VideoQueueLimit());
++        const auto sinceClick = GetTickCount64() - lastJogMs_;
++        const bool refillJog = canRefillJog && (sinceClick >= 80 || videoFrameQueue_.size() < 24);
+         {
+             std::unique_lock lock(mutex_);
+-            if (commands_.empty() && state_.load() != FFF3FPState::Playing)
++            if (commands_.empty() && canRefillJog && !refillJog)
++                commandCondition_.wait_for(lock, std::chrono::milliseconds(80 - sinceClick));
++            else if (commands_.empty() && state_.load() != FFF3FPState::Playing && !refillJog)
+                 commandCondition_.wait(lock, [this] {
+                     return terminate_ || !commands_.empty() ||
+                         state_.load() == FFF3FPState::Playing ||
+@@ -5110,6 +5344,26 @@
+         if (command) { try { command(); } catch (...) { Fail(FFFResult::NativeFailure, "An unhandled player command exception occurred."); } }
+         else if (!RecoverVideoDevice() && !RecoverAudioDevice() &&
+             state_.load() == FFF3FPState::Playing) PumpPlayback();
++        else if (refillJog && state_.load() == FFF3FPState::Paused) {
++            jogFeeding_ = true;
++            if (!CollectSoftwareVideoFrame()) { jogFeeding_ = false; continue; }
++            if (!videoDecoder_->hw_device_ctx && SoftwareVideoInputFull()) Sleep(1);
++            else if (!pendingVideoPackets_.empty()) DecodePendingPacket(true);
++            else {
++                const int read = ReadSeekPacket();
++                if (!read && playbackPacket_->stream_index == videoStream_)
++                    videoDecoder_->hw_device_ctx ? DecodePacket(videoDecoder_, playbackPacket_, true, format_) :
++                        QueueSoftwareVideoDecode(playbackPacket_);
++                else if (read < 0 && read != AVERROR(EAGAIN)) {
++                    demuxEnded_ = true;
++                    if (read == AVERROR_EOF) {
++                        if (videoDecoder_->hw_device_ctx) DecodePacket(videoDecoder_, nullptr, true, format_);
++                        else QueueSoftwareVideoDecode(nullptr);
++                    }
++                } else if (read == AVERROR(EAGAIN)) Sleep(1);
++            }
++            jogFeeding_ = false;
++        }
+     }
+     StopInputPump();
+     DoClose(FFF3FPState::Closed);
+@@ -5824,6 +6078,13 @@
+             context->codec_id == AV_CODEC_ID_HEVC && context->width <= 1920 && context->height <= 1080) {
+             const auto seekWorkers = std::min({DecoderThreadBudget(), threadLadderMax_, 12u});
+             context->thread_count = std::max(context->thread_count, static_cast<int>(seekWorkers));
++        }
++        if (context->codec_id == AV_CODEC_ID_AV1 && context->width >= 3840 &&
++            context->width < 7680 && adaptiveThreadsEnabled_ && !networkInput_) {
++            const auto workers = std::min({DecoderThreadBudget(), threadLadderMax_, 16u});
++            context->thread_count = std::max(context->thread_count, static_cast<int>(workers));
++            if (std::strcmp(codec->name,"libdav1d")==0)
++                av_opt_set_int(context->priv_data,"max_frame_delay",context->thread_count,0);
+         }
+         context->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
+         // The two heavy AV1 classes the dav1d policy below enumerates. Hoisted so
+@@ -7702,7 +7963,7 @@
+     // full decoding: a rung left over from 16x playback would make frame stepping and
+     // paused previews keyframe-only.
+     if (state_.load() != FFF3FPState::Playing || staticImage_ || animatedImage_ || disc_ ||
+-        seekTarget100ns_ >= 0 || seekTargetFrame_ >= 0 || keyframeSeekPending_) {
++        (playbackRate_.load() == 1.0 && CanJogVideo()) || seekTarget100ns_ >= 0 || seekTargetFrame_ >= 0 || keyframeSeekPending_) {
+         videoSkipRung_ = 0;
+         skipRecoveryWindows_ = 0;
+         if (appliedSkipRung_ != 0 || videoDecoder_->skip_frame != AVDISCARD_DEFAULT) {
+@@ -8991,7 +9252,7 @@
+     int result;
+     {
+         std::lock_guard lock(softwareVideoMutex_);
+-        if (videoFrameQueue_.size() < queueLimit && !softwareVideoOutputs_.empty()) {
++        if (videoFrameQueue_.size() < (jogFeeding_ ? jogHistoryLimit_ : queueLimit) && !softwareVideoOutputs_.empty()) {
+             frame = softwareVideoOutputs_.front();
+             softwareVideoOutputs_.pop_front();
+         }
+@@ -9093,6 +9354,7 @@
+     const auto handleFrame = [this, video, owner, pausedSeek](AVFrame* decoded) {
+         if (video) {
+             NormalizeVideoFrameTimestamp(decoded);
++            if (jogDiscardBefore_ >= 0 && VideoFramePosition(decoded) < jogDiscardBefore_) return;
+             // GainMap buffer selection (contract §1.2): the open-time probe has
+             // already decoded both the applied HDR buffer and the linear SDR base
+             // buffer; this only chooses which one goes on screen. No re-probe, no
+@@ -9119,7 +9381,7 @@
+                 decoded->pts, decoded->best_effort_timestamp);
+             if (gainFrame) presentFrame = gainFrame;
+             const auto seeking = seekTarget100ns_ >= 0 || seekTargetFrame_ >= 0 || keyframeSeekPending_;
+-            if (!seeking && (state_.load() == FFF3FPState::Playing || pausedSeek)) QueueVideoFrame(presentFrame);
++            if (!seeking && (state_.load() == FFF3FPState::Playing || pausedSeek || jogFeeding_)) QueueVideoFrame(presentFrame);
+             else {
+                 if (seeking) ++seekDecodedFrames_;
+                 PresentVideoFrame(presentFrame, owner, ShouldPreviewSeekFrame(presentFrame, owner));
+@@ -9281,7 +9543,11 @@
+     AVFrame* queued = nullptr;
+     if (videoFramePool_.empty()) queued = av_frame_alloc();
+     else { queued = videoFramePool_.back(); videoFramePool_.pop_back(); }
+-    if (queued == nullptr || av_frame_ref(queued, frame) < 0) {
++    const bool readAhead = queued && configuredPoolFrames_ > MaxQueuedVideoFrames && CanJogVideo() && IsHardwareFrame(frame);
++    const bool retained = queued && (readAhead ?
++        CacheJogFrame(queued,frame) :
++        av_frame_ref(queued,frame) >= 0);
++    if (!retained) {
+         if (queued != nullptr) { av_frame_unref(queued); videoFramePool_.push_back(queued); }
+         Fail(FFFResult::NativeFailure, "Could not queue the decoded video frame.", "decode");
+         return;
+@@ -9340,6 +9606,10 @@
+ }
+ 
+ void PlayerSession::ClearVideoQueue() noexcept {
++    for (auto* frame : jogHistory_) av_frame_free(&frame);
++    jogHistory_.clear();
++    av_buffer_unref(&jogTexturePool_);jogTextureLimit_=0;
++    av_buffer_pool_uninit(&jogPixelPool_);
+     // docs/111 D-01: every call site of this function is a point where the timeline
+     // the user wants on screen changes (seek, rung reopen, fallback, track switch,
+     // open/close). Bumping the presentation epoch here is what makes the presenter
+@@ -10004,6 +10274,12 @@
+             framePtsIndex_.pop_front();
+             ++framePtsIndexBase_;
+         }
++    }
++    if (!seekPreview && CanJogVideo()) {
++        RememberJogFrame(frame);
++        if (nextIndex >= 0 && nextIndex % 48 == 0 && nextIndex < 4096 +
++            static_cast<std::int64_t>(av1FrameIndex_ ? av1FrameIndex_->pts.size() : 0))
++            (void)IndexedAv1Timestamp(nextIndex + 96);
+     }
+     const auto fulfillingSeek = seekTarget100ns_ >= 0 || seekTargetFrame_ >= 0 || keyframeSeekPending_;
+     // Pictures short of the target are normally held back: presenting them would put a
+@@ -11803,6 +12079,21 @@
+     return true;
+ }
+ 
++int PlayerSession::ReadSeekPacket() noexcept {
++    av_packet_unref(playbackPacket_);
++    if (cachedSeekPacketIndex_ < cachedSeekPackets_.size()) {
++        const auto& cached = cachedSeekPackets_[cachedSeekPacketIndex_++];
++        const int result = cached ? av_packet_ref(playbackPacket_, cached.get()) : AVERROR(ENOMEM);
++        if (cachedSeekPacketIndex_ == cachedSeekPackets_.size()) {
++            cachedSeekPackets_.clear();
++            cachedSeekPacketIndex_ = 0;
++        }
++        return result;
++    }
++    int result = 0;
++    return PopInputPumpPacket(playbackPacket_, result) ? result : av_read_frame(format_, playbackPacket_);
++}
++
+ void PlayerSession::DecodeUntilSeekTarget(const bool timeSliced) noexcept {
+     if (format_ == nullptr || videoDecoder_ == nullptr || clockOnly_.load()) {
+         // Audio-only seeks have no video chain to rebuild; the input pump is the
+@@ -11860,31 +12151,8 @@
+         // cached tail. The paused decode path must drain that replay first,
+         // otherwise it would read future packets while reporting a target
+         // position it never decoded.
+-        int seekReadResult = 0;
+-        if (cachedSeekPacketIndex_ < cachedSeekPackets_.size()) {
+-            av_packet_unref(playbackPacket_);
+-            const auto& cached = cachedSeekPackets_[cachedSeekPacketIndex_++];
+-            if (cached == nullptr || av_packet_ref(playbackPacket_, cached.get()) < 0) {
+-                seekReadResult = AVERROR(ENOMEM);
+-            } else {
+-                seekReadResult = 0;
+-            }
+-            if (cachedSeekPacketIndex_ >= cachedSeekPackets_.size()) {
+-                cachedSeekPackets_.clear();
+-                cachedSeekPacketIndex_ = 0;
+-            }
+-        } else {
+-            if (!cachedSeekPackets_.empty()) {
+-                cachedSeekPackets_.clear();
+-                cachedSeekPacketIndex_ = 0;
+-            }
+-            if (!PopInputPumpPacket(playbackPacket_, seekReadResult))
+-                seekReadResult = av_read_frame(format_, playbackPacket_);
+-            else if (seekReadResult == AVERROR(EAGAIN)) {
+-                Sleep(1);
+-                continue;
+-            }
+-        }
++        const auto seekReadResult = ReadSeekPacket();
++        if (seekReadResult == AVERROR(EAGAIN)) { Sleep(1); continue; }
+         if (seekReadResult < 0) {
+             // Delayed B-frames may contain the target nearest EOF. Drain once,
+             // then clear any still-unfulfilled seek so later playback does not
+@@ -12201,6 +12469,7 @@
+     demuxEnded_ = audioDecoderDrained_ = externalAudioDrained_ = audioClockFinished_ = false;
+     staticImage_ = false;
+     softwareReferenceOnly_=softwareRealtimeActive_=false;softwareRealtimeSwitches_=0;
++    jogHistoryLimit_=2;
+     configuredPoolBytes_=0;configuredPoolFrames_=0;skipRecoveryWindows_=0;
+     animatedImage_ = false;
+     fragmentedMp4_ = false;
+@@ -13258,13 +13527,14 @@
+ 
+ void PlayerSession::PublishSnapshot() noexcept {
+     const bool software=videoDecoder_ && !videoDecoder_->hw_device_ctx && !staticImage_ && !animatedImage_;
+-    const bool configured=software && videoDecoder_->height>=2160 && configuredPoolFrames_;
++    const bool configured=(software || CanJogVideo()) && videoDecoder_->height>=2160 && configuredPoolFrames_;
+     effectiveDecodeBufferBytes_.store(!videoDecoder_?0:configured?configuredPoolBytes_:
+         software?SoftwarePoolBudgets[softwarePoolRung_]:DecodedVideoQueueBudgetBytes);
+     effectiveDecodeBufferFrames_.store(videoDecoder_?VideoQueueLimit():0);
+     std::uint64_t resident=0;
+     const auto charge=[&](const AVFrame* frame){const auto bytes=RetainedVideoFrameBytes(frame);resident=bytes>UINT64_MAX-resident?UINT64_MAX:resident+bytes;};
+     for(const auto* frame:videoFrameQueue_)charge(frame);
++    for(const auto* frame:jogHistory_)charge(frame);
+     {std::lock_guard lock(softwareVideoMutex_);for(const auto* frame:softwareVideoOutputs_)charge(frame);}
+     residentDecodeBufferBytes_.store(resident);
+     UpdateAsrReadAhead();
+diff --git a/FFF.Native/3FP/Core/PlayerSession.h b/FFF.Native/3FP/Core/PlayerSession.h
+--- a/FFF.Native/3FP/Core/PlayerSession.h
++++ b/FFF.Native/3FP/Core/PlayerSession.h
+@@ -51,6 +51,7 @@
+ struct AVFrame;
+ struct AVPacket;
+ struct AVBufferRef;
++struct AVBufferPool;
+ struct AVFilterGraph;
+ struct AVFilterContext;
+ // ABI struct appended to 3FP/Api/FFF.Player.CpuPlacement.h (P3-12). Forward-declared so
+@@ -1199,6 +1200,21 @@
+     std::uint64_t audioUnblockVideoGeneration_;
+     bool audioResumePendingAfterVideoFrame_;
+     std::deque<AVFrame*> videoFrameQueue_;
++    std::deque<AVFrame*> jogHistory_;
++    bool jogFeeding_ = false;
++    std::int64_t jogDiscardBefore_ = -1;
++    std::uint64_t lastJogMs_ = 0;
++    std::size_t jogHistoryLimit_ = 2;
++    bool CanJogVideo() const noexcept;
++    void RememberJogFrame(AVFrame* frame);
++    bool DownloadJogFrame(AVFrame* dest, const AVFrame* source);
++    bool CacheJogFrame(AVFrame* dest, const AVFrame* source);
++    AVBufferRef* jogTexturePool_ = nullptr;
++    std::size_t jogTextureLimit_ = 0;
++    AVBufferPool* jogPixelPool_ = nullptr;
++    int jogPixelBytes_ = 0;
++    bool JogTo(std::int64_t target, int direction);
++    int ReadSeekPacket() noexcept;
+     std::vector<AVFrame*> videoFramePool_;
+     // --- Optional auxiliary video layer (see FFF3FP_SetAuxiliaryComposition) ---
+     // A second video stream decoded alongside the base layer and paired by PTS.
+diff --git a/FFF.Native/3FP/Render/VideoRenderer.cpp b/FFF.Native/3FP/Render/VideoRenderer.cpp
+--- a/FFF.Native/3FP/Render/VideoRenderer.cpp
++++ b/FFF.Native/3FP/Render/VideoRenderer.cpp
+@@ -1,4 +1,6 @@
+ #include "pch.h"
++#include <dwmapi.h>
++#pragma comment(lib,"dwmapi.lib")
+ #include "3FP/Core/PlaybackScheduling.h"
+ #include "3FP/Render/VideoRenderer.h"
+ #include "3FP/Render/D3D12/D3D12VideoRenderer.h"
+@@ -10262,7 +10264,9 @@
+     // normal vblank-clamped Present(1,0).
+     const auto progressiveStill = progressiveStillPresentation_.load(std::memory_order_acquire)
+         && swapAllowTearing_;
+-    const auto present = (interactiveMove || interactiveView || progressiveStill)
++    const bool manual = renderedVideoGeneration && manualVideoGeneration_.load() == renderedVideoGeneration &&
++        presentedVideoGeneration_.load() != renderedVideoGeneration;
++    const auto present = manual ? chain->Present(1, 0) : (interactiveMove || interactiveView || progressiveStill)
+         ? chain->Present(0, swapAllowTearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0)
+         : tearing ? chain->Present(0, DXGI_PRESENT_ALLOW_TEARING) : chain->Present(1, 0);
+     presentWait100ns_.fetch_add(static_cast<std::uint64_t>(std::chrono::duration_cast<
+@@ -10280,6 +10284,14 @@
+                 << static_cast<std::uint32_t>(present) << ").";
+         SetError(message.str());
+         return FFFResult::DeviceFailure;
++    }
++    // A manual step is complete when the desktop compositor has processed the
++    // flip. The next command can then replace the picture without hiding it.
++    if (manual && present == S_OK) {
++        // The swap chain owns this buffer. Allow upload of one successor while
++        // this presenter waits for composition of the submitted image.
++        manualSubmittedGeneration_.store(renderedVideoGeneration);
++        DwmFlush();
+     }
+     ++swapChainPresents_;
+     // Feed the pacing readouts. PresentRefreshCount says on which vblank this image actually
+@@ -10827,6 +10839,14 @@
+ std::uint64_t PlayerVideoRenderer::SwapChainPresents() const noexcept { return swapChainPresents_.load(); }
+ std::uint64_t PlayerVideoRenderer::SubmittedVideoGeneration() const noexcept { return videoGeneration_.load(); }
+ std::uint64_t PlayerVideoRenderer::PresentedVideoGeneration() const noexcept { return presentedVideoGeneration_.load(); }
++bool PlayerVideoRenderer::ManualFrameAwaitingSubmission() const noexcept {
++    return HasPendingVideoPresentation() && manualSubmittedGeneration_.load() != videoGeneration_.load();
++}
++
++void PlayerVideoRenderer::PrepareManualFrame() noexcept {
++    manualVideoGeneration_.store(videoGeneration_.load() + 1);
++}
++
+ bool PlayerVideoRenderer::HasPendingVideoPresentation() const noexcept {
+     return !interactiveMove_.load(std::memory_order_acquire) &&
+         videoGeneration_.load() > presentedVideoGeneration_.load() && HasOutputWindow();
+diff --git a/FFF.Native/3FP/Render/VideoRenderer.h b/FFF.Native/3FP/Render/VideoRenderer.h
+--- a/FFF.Native/3FP/Render/VideoRenderer.h
++++ b/FFF.Native/3FP/Render/VideoRenderer.h
+@@ -469,6 +469,8 @@
+     std::uint64_t SubmittedVideoGeneration() const noexcept;
+     std::uint64_t PresentedVideoGeneration() const noexcept;
+     bool HasPendingVideoPresentation() const noexcept;
++    void PrepareManualFrame() noexcept;
++    bool ManualFrameAwaitingSubmission() const noexcept;
+     bool HasOutputWindow() const noexcept;
+     /// Thread id of the independent timed-text presenter, or 0 while it is not running.
+     /// Published at TimedTextThread entry and cleared by StopTimedTextThread; the CPU
+@@ -1388,6 +1390,8 @@
+     std::atomic<std::uint64_t> loggedDrawContractMismatch_{0};
+ 
+     std::atomic<std::uint64_t> presentedVideoGeneration_;
++    std::atomic<std::uint64_t> manualVideoGeneration_{0};
++    std::atomic<std::uint64_t> manualSubmittedGeneration_{0};
+     std::atomic<std::uint64_t> countedVideoGeneration_;
+     std::atomic<std::uint64_t> presentedVideoFrames_;
+     // Set only while the session is decoding a still image at open. Intermediate

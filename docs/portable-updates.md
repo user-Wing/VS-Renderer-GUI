@@ -45,8 +45,8 @@ Full打包时调用 `tools/trim-full-runtime.py`：压缩上述工具、移除�
 
 1. 按 [构建指南](dependencies.md) 完成相关构建/测试，核对最终产物哈希和配置保护。
 2. Full 使用 `tools/package-portable.ps1 -ProgramDirectory <干净运行目录> -Edition Full -StageDirectory <全新暂存目录>`，默认输出到项目根目录的 `dist/<版本>.7z`，压缩默认限制为两线程。有 OpenNGU 分发授权时，可用 `-IncludeOpenNgu` 将其本机着色器随包分发。该脚本的 `-Edition Lite` 是历史删减 Full，仍要求 PhotoCraft，不能用来生成当前 PlayerLite。
-3. 单文件构建使用 `tools/package-playerlite-single.ps1`，读取当前版本的暂存目录 `build/playerlite-runtime-1.2.0`。用 `-SevenZip` 指定支持 FLZMA2 的 7-Zip ZS。脚本将 `killvsp.exe` 作为启动器的 PE 资源嵌入。
-4. 发布包使用干净暂存，排除INI、主题背景目录、用户VPY、缓存、截图、测试程序和日志，包含许可证及重新生成的资源哈希。Full包含六档Anime4K、MoeSR、Jinc/D3D11及四项超分补帧组合的内置脚本；手改的 `vpy/preset-descriptions.json` 一并复制，保持悬停说明。兼容旧更新器时保持单个带版本号顶层目录；新更新器可识别唯一完整目录，拒绝路径穿越、链接和多候选。
+3. 单文件构建使用 `tools/package-playerlite-single.ps1`，读取当前版本的暂存目录 `build/playerlite-runtime-1.2.1`。用 `-SevenZip` 指定支持 FLZMA2 的 7-Zip ZS。脚本将 `killvsp.exe` 作为启动器的 PE 资源嵌入。
+4. 发布包使用干净暂存，排除INI、主题背景目录、用户VPY、缓存、截图、测试程序和日志，包含许可证及重新生成的资源哈希。Full包含六档Anime4K、MoeSR、Jinc/D3D11及四项超分补帧组合的内置脚本；手改的 `vpy/preset-descriptions.json` 一并复制，保持悬停说明。Full 压缩包唯一的顶层目录固定为 `VS-GUI-Full`，版本号写在压缩包文件名中，解压到 `dist/` 即可覆盖原安装。
 5. 检查压缩完整性、独立解压后的清单/版本/依赖、主程序启动与配置保留。源码推送、Release 草稿、附件上传和正式发布分别确认，不由版本号或构建成功推断。Full 更新元数据来自 ModelScope 仓库树中的 `VS-GUI/<版本>.7z`、`Size` 和 `Sha256`；单文件来自 GitHub 正式 latest Release 的 `VS-Player.exe`、`size` 和 `digest`，不另建未被客户端读取的 latest 清单。
 
 本地开发记录、测试数据和 README 改动不得混进上游 PR；提交前逐项检查暂存区。运行包可携带用户指南，开发归档留在源码工作区。

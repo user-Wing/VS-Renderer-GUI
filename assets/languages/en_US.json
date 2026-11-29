@@ -261,6 +261,7 @@
   "动态响度标准化（低延迟）": "Dynamic loudness normalization (low latency)",
   "动态峰值检测(正常播放帧；暂停复用色彩结果)": "Dynamic peak detection (playing frames; paused color results cached)",
   "动态缓冲池：上限 %1 MiB · 目标 %2 帧 · %3": "Dynamic decode buffer: limit %1 MiB · target %2 frames · %3",
+  "持续前瞻": "Sustained look-ahead",
   "单击列表选择起始档位；勾选参与自动降载，D3D11 必选。补帧按各行勾选顺序降载。\n分辨率≥2160p时，禁用内置Anime4k滤镜。手动启用请使用自定义Vapoursynth预设。": "Select a starting level in the list; check levels for automatic fallback. D3D11 is required. Interpolation follows the checked levels in each row.\nBuilt-in Anime4K is disabled for sources at or above 2160p. Use a custom VapourSynth preset to enable it manually.",
   "占用阈值控制后台预解码；达到阈值便停止追加。CPU 同时限制 VS 工作线程，内存限制缓存目标。当前帧不强行中断，显存/缓存由插件分配，无法保证全机占用绝不超限。": "Limits control background predecoding; reaching one stops additional requests. CPU also limits VS threads and memory limits the cache target. Current frames are not forcibly cancelled; plugins allocate GPU memory/cache, so total usage cannot be strictly capped.",
   "卸载外部音频": "Unload external audio",
