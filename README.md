@@ -4,9 +4,9 @@
 
 Windows 上的视频处理与播放工具，基于 C++20 / Qt Widgets：用 **VS Renderer** 编排 VapourSynth 滤镜、比较画面并导出，用 **VS Player** 播放视频、音频和图片（含 LibRaw 相机 RAW），用 **VSCap** 截图与标注。
 
-[下载便携包](https://github.com/user-Wing/VS-Renderer-GUI/releases) · [ModelScope 下载源](https://modelscope.cn/datasets/ARXChem/Software-List/tree/master/VS-GUI) · [操作指南](docs/README.md) · [更新日志](changelog.md)
+[下载便携包](https://github.com/user-Wing/VS-Renderer-GUI/releases) · [ModelScope 下载源](https://modelscope.cn/datasets/ARXChem/Software-List/tree/master/VS-GUI) · [Renderer操作指南](https://www1.arxchem.top/docs/9-vs-renderer-vapoursynth) ·[Player操作指南](https://www1.arxchem.top/docs/8-vs-player-windows) · [更新日志](changelog.md)
 
-缩小窗口可进入极简控制栏，拉宽后恢复视频。按 Z、X、C 可打开或切换视频、音频、字幕选轨菜单，再按同一键关闭。也可点击对应标签选轨，字幕菜单内按 Ctrl 加数字可选择次字幕。在播放器「设置 → 快捷键」中可搜索功能名或文件名，给滤镜或「在 VS Renderer 中打开当前视频」分配按键。NCNN 增强组件可在组件管理中按需下载。
+QQ交流群：1054097956
 
 ## 功能介绍
 
@@ -15,7 +15,6 @@ Windows 上的视频处理与播放工具，基于 C++20 / Qt Widgets：用 **VS
 | VS Renderer | 可视化组织VapourSynth滤镜和分段时间组，保存 VPY 预设；源/输出预览、多路同步缩放与取色、按类型搜索滤镜、自定义 GLSL/HLSL 预览、批量编码导出及 BD Remux |
 | VS Player | 播放本地媒体、网络链接与图片；音轨/双字幕、章节、逐帧与续播、截图、A–B 循环；循环段可送入 Renderer 时间组，可安装[资源管理器缩略图](docs/player.md#资源管理器缩略图)；Full 版本可选 VS 增强和补帧 |
 | VSCap | 偶数尺寸框选与2像素步长调整、绘图和可编辑文字；剪贴板复制、多贴图、JXL/AVIF/PNG 保存 |
-| PhotoCraft（Full） | 从播放器打开独立图片编辑器，编辑图层、文字与滤镜；关闭播放器后可继续保存工作 |
 
 VS Renderer不需要你写任何代码即可配置强大的VS滤镜用于预处理视频。配置好的VPY脚本可以直接导入VS Player播放，要求Full版本。
 
@@ -40,10 +39,7 @@ VS增强需使用配套Native内核；旧内核无法保留新增帧信息时会
 
 Full 和单文件 Player 首次打开后会保留一个预热窗口，并默认登记登录待机。单文件版启动时会在同目录释放 `killvsp.exe`，手动更新前可双击它结束待机。 [关闭待机与更新](docs/portable-updates.md)
 
-从 1.0.13 起仅提供 Full 目录与单文件播放器，不再生成 PlayerLite 发行目录。早期 Lite 包仍按其对应说明使用。
-
-单文件已接入与完整版一致的 MoeSR 和六档 Anime4K 预设，无需 VapourSynth，可在右键“图像处理 → 上采样滤镜”或设置中选择；构建和验收边界见 [Native 构建指南](docs/native-api20-build.md#lite-anime4k-fast)。已发布的旧附件不自动包含此功能。
-
+从 1.0.13 起仅提供 Full 目录与单文件播放器，不再生成 PlayerLite 发行目录。早期 Lite 包仍按其对应说明使用。1.2.X版本大幅调整目录，可能需要重新安装。单文件已接入与完整版一致的 MoeSR 和六档 Anime4K 预设，无需 VapourSynth，可在右键“图像处理 → 上采样滤镜”或设置中选择。
 ## 快速上手
 
 **视频处理**：在 Renderer 打开视频 → 添加滤镜或加载预设 → 选中处理路并点击“渲染预览” → 比较画面 → 保存预设或加入导出队列。可从 3FUI 插件将 FFmpeg 参数发送到已打开的 Renderer。 [Renderer 指南](docs/renderer.md)
@@ -58,29 +54,25 @@ Full 和单文件 Player 首次打开后会保留一个预热窗口，并默认�
 
 **Agent 智能体**：从 Renderer 侧栏进入，发送按钮旁选择来源、模型与匹配的思考强度；执行过程默认折叠，正文集中呈现判断和结果。支持 Markdown 预览、运行中补充输入、`/` 命令、`@` 引用与 AI 自动协调子智能体，以及 Token / 上下文整理、Skills / 全局 AGENTS.md、MCP 和导入导出，见 [Agent 指南](docs/agent.md)。页面背景可独立设置。
 
-可在“软件内操作”和“环境完全访问”之间切换；完整访问下，Agent 能读取、搜索和编辑本地文件、应用补丁、运行命令及管理长进程，视觉来源还可读取本地图像，并以原分辨率查看完整视频帧。
-
-视觉模型支持按秒数或帧号直接读取 VS 原片/处理后画面及局部裁剪，先汇报抽样发现的瑕疵，再建议滤镜；用法见 [视频画质初检](docs/agent.md#视频画质初检)。
-模型选择列表标明图像输入能力；运行中的对话可留在后台继续处理，同时新建、切换或导入导出其他对话。左侧会话可右键重命名，自定义分组并折叠；点击新对话立即显示一条空白会话，连续点击复用该会话。
+可在“软件内操作”和“环境完全访问”之间切换；完整访问下，Agent 能读取、搜索和编辑本地文件、应用补丁、运行命令及管理长进程，视觉来源还可读取本地图像，并以原分辨率查看完整视频帧。视觉模型支持按秒数或帧号直接读取 VS 原片/处理后画面及局部裁剪，先汇报抽样发现的瑕疵，再建议滤镜；用法见 [视频画质初检](docs/agent.md#视频画质初检)。模型选择列表标明图像输入能力；运行中的对话可留在后台继续处理，同时新建、切换或导入导出其他对话。左侧会话可右键重命名，自定义分组并折叠；点击新对话立即显示一条空白会话，连续点击复用该会话。
 
 ![Renderer Agent 工作区](assets/agent-preview.png)
 
-**媒体播放**：拖入媒体，`Space` 播放/暂停，`Enter` 或 `F11` 切换全屏，`Esc` 退出全屏，`Tab` 查看实际输出与运行信息。音轨、字幕、预设和设置在右键菜单；详细操作见 [Player 指南](docs/player.md)。
-
-本地高负载软解会在空闲时提前解码。8K 高帧率 AV1 严重掉队时，可在接近当前播放位置的关键帧恢复视频，音频继续播放。按 `Tab` 可查看动态缓冲池和丢帧计数。 [缓冲策略说明](docs/native-api20-build.md#native-安全与缓冲契约)
+**媒体播放**：拖入媒体，`Space` 播放/暂停，`Enter` 或 `F11` 切换全屏，`Esc` 退出全屏，`Tab` 查看实际输出与运行信息。音轨、字幕、预设和设置在右键菜单；详细操作见 [Player 指南](docs/player.md)。本地高负载软解会在空闲时提前解码，策略非常激进会消耗大量内存。8K 高帧率 AV1 严重掉队时，可在接近当前播放位置的关键帧恢复视频从而追上速度，音频继续播放。按 `Tab` 可查看动态缓冲池和丢帧计数。 [缓冲策略说明](docs/native-api20-build.md#native-安全与缓冲契约)
 
 **截图与图片**：在 VSCap 中设置截图/贴图热键，框选后调整选区并标注；“✓”复制到剪贴板，保存按钮选择格式与路径。播放器的图片工具栏可打开 PhotoCraft 或格式转换，见 [截图与图片指南](docs/capture-images.md)。
 
-**蓝光**：Player 打开 BD 文件夹后选择节目或菜单模式；右键或列表可返回主菜单。需要无重编码封装时使用 Renderer 的 BD Remux 页面，见 [蓝光指南](docs/bluray.md)。
+**打开BD文件夹或ISO文件**：集成libvlc库，Player 打开 BD 文件夹后选择节目或菜单模式；右键或列表可返回主菜单。需要无重编码封装时使用 Renderer 的 BD Remux 页面，见 [蓝光指南](docs/bluray.md)。
 
 ## 使用边界与配置
 
-- **8K48 AV1 软件播放不保证逐帧实时**；持续算力不足时优先跟随播放时间，必要时跳过部分画面，避免整段明显慢放，实际范围见[测试台账](development/validation.md)。增强/补帧也没有通用实时保证。
-- 原始高度 ≥2160p 时禁用内置 Anime4K；D3D11/Jinc 可用，自定义 VPY 需自行评估负载。
+- **8K48 AV1 软件播放不保证逐帧实时**；持续算力不足时优先跟随播放时间，必要时跳过部分画面，避免整段明显慢放，实际范围见[测试台账](development/validation.md)。这是dav1d纯解码限制，软件解码48帧需要14700K以上的处理器。增强/补帧也没有通用实时保证。
+- 原始高度 ≥2160p 时禁用内置MoeSR和Anime4K；D3D11/Jinc 可用，自定义 VPY 需自行评估负载。
 - 默认使用3FP原生色彩处理；Full中的libplacebo仅供手动对照mpv，见 [色彩设置](docs/color-management.md)。
-- 当前开发内核已同步3FP的自适应调度、硬解回退和音频缓冲优化；AI 字幕通过独立 Qwen3-ASR 组件启用；本轮已准备上传包，远端下载仍等待维护者上传。适用范围与验证见[内核说明](docs/performance-debugging.md#上游内核优化)。
+- 当前开发内核已同步3FP的自适应调度、硬解回退和音频缓冲优化；AI 字幕通过独立 Qwen3-ASR 组件启用。适用范围与验证见[内核说明](docs/performance-debugging.md#上游内核优化)。
 - 图片使用 CPU 解码，动图当前显示首帧；过深或超出合成预算的 PSD 图层组会明确拒绝；复杂 PSD/RAW 支持以编辑器实际能力为准。
 - Player、Renderer 和 Cap 的设置分别保存在程序旁的 `config/player.ini`、`config/renderer.ini` 和 `config/cap.ini`。更新前保留自定义 VPY、项目、截图及配置，按 [更新说明](docs/portable-updates.md) 操作。
+- NCNN, LAV, MadVR为第三方在线安装组件，不内置。
 
 页面背景支持即时应用、主题库及 ZIP/7z 导入、ZIP 导出，分发包不预装背景；三／四路预览可用同位置滑块比较。图片导出支持比例尺寸和内置HLSL重新采样，Full另可选内置GLSL；单文件版直接使用FFmpeg且不提供质量搜索。设置中的便携Pareto图入口和功耗显示要求见 [Player 指南](docs/player.md)。
 
