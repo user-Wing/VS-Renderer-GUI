@@ -21,8 +21,8 @@ inline QString root() { const auto override=qEnvironmentVariable("VSR_EXPORT_ROO
 inline QJsonObject read(const QString &path) {QFile f(path);if(!f.open(QIODevice::ReadOnly)||f.size()>8*1024*1024)return {};return QJsonDocument::fromJson(f.readAll()).object();}
 inline bool write(const QString &path,const QJsonObject &o) {QSaveFile f(path);const auto bytes=QJsonDocument(o).toJson();return f.open(QIODevice::WriteOnly)&&f.write(bytes)==bytes.size()&&f.commit();}
 inline QStringList strings(const QJsonValue &v){QStringList s;for(const auto &x:v.toArray())s<<x.toString();return s;}
-inline QJsonObject planJson(const ExportPlan &p){return {{"ffmpeg",p.ffmpegProgram},{"ffmpegArgs",QJsonArray::fromStringList(p.ffmpegArguments)},{"vspipe",p.vspipeProgram},{"vspipeArgs",QJsonArray::fromStringList(p.vspipeArguments)}};}
-inline ExportPlan plan(const QJsonObject &o){return {o["ffmpeg"].toString(),strings(o["ffmpegArgs"]),o["vspipe"].toString(),strings(o["vspipeArgs"]),{}};}
+inline QJsonObject planJson(const ExportPlan &p){return {{"ffmpeg",p.ffmpegProgram},{"ffmpegArgs",QJsonArray::fromStringList(p.ffmpegArguments)},{"vspipe",p.vspipeProgram},{"vspipeArgs",QJsonArray::fromStringList(p.vspipeArguments)},{"timeGroup",p.timeGroup}};}
+inline ExportPlan plan(const QJsonObject &o){return {o["ffmpeg"].toString(),strings(o["ffmpegArgs"]),o["vspipe"].toString(),strings(o["vspipeArgs"]),{},o["timeGroup"].toBool()};}
 inline QStringList jobs(const QString &base){auto ids=QDir(base).entryList({"job-*"},QDir::Dirs|QDir::NoDotAndDotDot,QDir::Name);QStringList ordered;for(const auto &v:read(QDir(base).filePath("order.json"))["ids"].toArray()){const auto id=v.toString();if(ids.removeOne(id))ordered<<id;}return ordered+ids;}
 inline QString workerProgram(){const auto override=qEnvironmentVariable("VSR_EXPORT_WORKER");return override.isEmpty()?QDir(QCoreApplication::applicationDirPath()).filePath("vs-export-worker.exe"):override;}
 inline bool ensureWorker(){

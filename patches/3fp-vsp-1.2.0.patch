@@ -4807,3 +4807,45 @@ index e40d059..d109464 100644
          if (const auto loaded = LoadMatchingModule(nativeDirectory.c_str(), module.filePrefix)) {
              return reinterpret_cast<FARPROC>(loaded);
          }
+diff --git a/FFF.Native/3FP/Core/FrameMemoryUsage.h b/FFF.Native/3FP/Core/FrameMemoryUsage.h
+new file mode 100644
+--- /dev/null
++++ b/FFF.Native/3FP/Core/FrameMemoryUsage.h
+@@ -0,0 +1,17 @@
++#pragma once
++#include <cstdint>
++extern "C" {
++#include <libavutil/frame.h>
++}
++
++// Conservative retained allocation charge; shared aliases may be counted twice.
++inline std::uint64_t RetainedVideoFrameBytes(const AVFrame* frame) noexcept {
++    if (!frame) return 0;
++    std::uint64_t bytes=0;
++    const auto add=[&](std::uint64_t size) { bytes=size>UINT64_MAX-bytes ? UINT64_MAX : bytes+size; };
++    for (const auto* buffer:frame->buf) if(buffer)add(buffer->size);
++    for(int i=0;i<frame->nb_extended_buf;++i)if(frame->extended_buf[i])add(frame->extended_buf[i]->size);
++    for(int i=0;i<frame->nb_side_data;++i){const auto* side=frame->side_data[i];if(side)add(side->buf?side->buf->size:side->size);}
++    if(frame->opaque_ref)add(frame->opaque_ref->size);
++    return bytes;
++}
+diff --git a/FFF.Native/3FP/Subtitle/SubtitleInputPolicy.h b/FFF.Native/3FP/Subtitle/SubtitleInputPolicy.h
+new file mode 100644
+--- /dev/null
++++ b/FFF.Native/3FP/Subtitle/SubtitleInputPolicy.h
+@@ -0,0 +1,15 @@
++#pragma once
++#include <cerrno>
++extern "C" {
++#include <libavformat/avformat.h>
++}
++
++// All subtitle/attachment readers own an already-open custom AVIOContext.
++// No demuxer may open a second resource, including file/device/UNC references.
++inline void RestrictSubtitleInput(AVFormatContext* format, AVDictionary** options) {
++    format->io_open = [](AVFormatContext*, AVIOContext**, const char*, int, AVDictionary**) -> int {
++        return AVERROR(EPERM);
++    };
++    av_dict_set(options, "protocol_whitelist", "file,crypto,data", 0);
++    av_dict_set(options, "protocol_blacklist", "http,https,tcp,tls,udp,rtp,rtsp,srt,rist,ftp,ssh", 0);
++}

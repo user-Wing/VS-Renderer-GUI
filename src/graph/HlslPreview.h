@@ -1,4 +1,5 @@
 #pragma once
+#include "graph/FilterCatalog.h"
 #include "graph/FilterGraph.h"
 #include <QCoreApplication>
 #include <QDir>
@@ -10,20 +11,25 @@ namespace vsr {
 struct HlslPreviewPlan {
     FilterGraph graph;
     QVariantMap parameters;
+    QVariantList regions;
     QList<QVariantMap> enhancements;
     QString shaderPath, error;
 };
 inline HlslPreviewPlan hlslPreviewPlan(const FilterGraph &graph) {
     HlslPreviewPlan plan;plan.graph=graph;int last=-1,shader=-1;
-    for(int i=0;i<graph.nodes().size();++i){const auto &node=graph.nodes()[i];if(!node.enabled)continue;last=i;
-        if(node.definitionId=="anime4k" && (node.parameters.value("hlsl",true).toBool() || QFileInfo(node.parameters.value("shader").toString()).suffix().compare("hlsl",Qt::CaseInsensitive)==0))shader=i;
+    const auto active = [](const FilterNode &node) {
+        return node.enabled && (node.definitionId != "anime4k_region" || !activeFilterRegions(node.parameters).isEmpty());
+    };
+    for(int i=0;i<graph.nodes().size();++i){const auto &node=graph.nodes()[i];if(!active(node))continue;last=i;
+        if(FilterCatalog::isShader(node.definitionId) && (node.parameters.value("hlsl",true).toBool() || QFileInfo(node.parameters.value("shader").toString()).suffix().compare("hlsl",Qt::CaseInsensitive)==0))shader=i;
     }
     if(shader<0)return plan;
-    for(int i=shader+1;i<=last;++i){const auto &node=graph.nodes()[i];if(!node.enabled)continue;
+    for(int i=shader+1;i<=last;++i){const auto &node=graph.nodes()[i];if(!active(node))continue;
         if(!QStringList{"sharpen_edges","enhance_detail","crispen_edges"}.contains(node.definitionId)){plan.error=QStringLiteral("着色器后的滤镜不支持 HLSL，保留原有 GLSL 顺序。");return plan;}
         auto parameters=node.parameters;parameters.insert("mode",node.definitionId);plan.enhancements.append(parameters);
     }
     plan.parameters=graph.nodes()[shader].parameters;
+    if (graph.nodes()[shader].definitionId == "anime4k_region") plan.regions = activeFilterRegions(plan.parameters);
     plan.shaderPath=plan.parameters.value("shader").toString();
     if(plan.shaderPath.isEmpty())plan.shaderPath=QDir(QCoreApplication::applicationDirPath()).filePath("shaders/"+plan.parameters.value("mode").toString());
     if(QFileInfo(plan.shaderPath).fileName()=="OpenNGU-AA-Medium-BestMatch-2x-SDR.glsl"){
@@ -50,5 +56,9 @@ inline QSize hlslOutputSize(const QVariantMap &parameters,const QSize &input) {
         result=QSize(qMax(2,int(input.width()*scale)),qMax(2,int(input.height()*scale)));
     }
     return result.width()>16384 || result.height()>16384?QSize():result;
+}
+inline QSize hlslCompositedSize(const QVariantMap &parameters, const QSize &input)
+{
+    return activeFilterRegions(parameters).isEmpty() ? hlslOutputSize(parameters, input) : input;
 }
 }

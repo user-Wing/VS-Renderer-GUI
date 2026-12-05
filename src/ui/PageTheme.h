@@ -59,7 +59,8 @@ public:
             "\nQWidget[pageThemeContainer=\"true\"]{background:transparent;color:#e8eaed;}"
             "QAbstractScrollArea[pageThemeContainer=\"true\"]{background:rgba(24,26,32,100);}"
             "QAbstractScrollArea[pageThemeContainer=\"true\"] QWidget[pageThemeContainer=\"true\"]{background:transparent;}"
-            "QWidget#rendererParameterPanel QLabel{background:rgba(24,26,32,100);color:#e8eaed;}"):QString()));
+            "QScrollArea#rendererParameters,QTableWidget#filterRegions{background:transparent;}"
+            "QWidget#rendererParameterPanel QLabel{background:transparent;color:#e8eaed;}"):QString()));
         setVisible(active);if(active)styleContainers();update();target_->update();
     }
 protected:

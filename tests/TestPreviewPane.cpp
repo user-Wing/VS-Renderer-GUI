@@ -8,6 +8,7 @@
 #include <QWheelEvent>
 #include <QLineF>
 #include <QLabel>
+#include <QComboBox>
 #include <windows.h>
 
 #include <cmath>
@@ -18,26 +19,133 @@ class TestPreviewPane final : public QObject {
     Q_OBJECT
 
 private slots:
+    void boxSelectionUsesZoomedSourcePixels()
+    {
+        PreviewPane pane("Test", {});
+        pane.resize(640, 432);
+        pane.setSurfaceActive(true);
+        pane.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&pane));
+        auto *surface = pane.surface();
+        pane.setVideoSize(surface->size() * 2);
+        pane.adoptView(2, .5f, -.25f);
+        pane.setBoxSelection(true);
+        QSignalSpy selected(&pane, &PreviewPane::boxSelected);
+        QTest::mousePress(surface, Qt::LeftButton, {}, QPoint(50, 50));
+        QTest::mouseMove(surface, QPoint(100, 100));
+        auto *border = surface->findChild<QWidget *>("previewSelectionBorder");
+        QVERIFY(border && border->isVisible());
+        QVERIFY(border->mask().contains(QPoint(0, 0)));
+        QVERIFY(!border->mask().contains(border->rect().center()));
+        QTest::mouseRelease(surface, Qt::LeftButton, {}, QPoint(100, 100));
+        QCOMPARE(selected.size(), 1);
+        QCOMPARE(selected.first().first().toRect(), QRect(50 + surface->width() / 4, 50 + 5 * surface->height() / 8, 50, 50));
+    }
+
+    void allLaneSelectorsSwapAndCanShowHiddenDifferences()
+    {
+        CompareView view;
+        view.addProcessedPane();
+        view.addProcessedPane();
+        view.insertProcessedPane(3, false, "差异模式 1*/2");
+        view.insertProcessedPane(4, false, "差异模式 1/2*");
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QList<QComboBox *> pickers;
+        for (int slot = 0; slot < 4; ++slot) {
+            auto *picker = view.findChild<QComboBox *>(QString("rendererPreviewRouteSelector%1").arg(slot));
+            QVERIFY(picker && picker->isVisible());
+            QCOMPARE(picker->count(), 6);
+            QVERIFY(picker->width() >= 120);
+            const auto cell = view.findChild<MultiCompareView *>()->cellRect(slot);
+            QVERIFY(picker->geometry().bottom() < cell.top() + 32);
+            pickers.append(picker);
+        }
+        QVERIFY(!view.routeDisplayed(3) && !view.routeDisplayed(4));
+        pickers[3]->setCurrentIndex(5);
+        QVERIFY(view.routeDisplayed(4) && !view.routeDisplayed(2));
+        QCOMPARE(view.visibleCount(), 4);
+        pickers[0]->setCurrentIndex(5);
+        QCOMPARE(pickers[3]->currentIndex(), 0);
+        pickers[1]->setCurrentIndex(4);
+        QVERIFY(view.routeDisplayed(3) && !view.routeDisplayed(0));
+        pickers[2]->setCurrentIndex(0);
+        QCOMPARE(pickers[3]->currentIndex(), 2);
+        pickers[0]->setCurrentIndex(0);
+        QCOMPARE(pickers[2]->currentIndex(), 5);
+    }
+
+    void horizontalDragKeepsVerticalPanWhenViewportMoves()
+    {
+        PreviewPane pane("Test", "Fit");
+        pane.resize(640, 432);
+        pane.setVideoSize(QSize(640, 360));
+        pane.setSurfaceActive(true);
+        pane.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&pane));
+        auto *surface = pane.surface();
+        pane.adoptView(2.0f, 0.0f, .25f);
+        const QPoint start(180, 120);
+        const QPoint global = surface->mapToGlobal(start);
+        QMouseEvent press(QEvent::MouseButtonPress, start, global, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(surface, &press);
+        pane.move(pane.pos() + QPoint(0, 12));
+        const QPoint end = global + QPoint(30, 0);
+        QMouseEvent move(QEvent::MouseMove, surface->mapFromGlobal(end), end, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(surface, &move);
+        QMouseEvent release(QEvent::MouseButtonRelease, surface->mapFromGlobal(end), end, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(surface, &release);
+        QVERIFY(pane.pan().x() > 0.0f);
+        QCOMPARE(pane.pan().y(), .25);
+    }
+
+    void dragIgnoresAnAxisThatFitsInsideTheViewport()
+    {
+        PreviewPane pane("Test", "Fit");
+        pane.resize(640, 700);
+        pane.setVideoSize(QSize(640, 360));
+        pane.setSurfaceActive(true);
+        pane.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&pane));
+        auto *surface = pane.surface();
+        pane.adoptView(1.25f, 0.0f, .25f);
+        const QPoint start(180, 280), end = start + QPoint(25, 1);
+        QMouseEvent press(QEvent::MouseButtonPress, start, surface->mapToGlobal(start),
+            Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(surface, &press);
+        QMouseEvent move(QEvent::MouseMove, end, surface->mapToGlobal(end),
+            Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(surface, &move);
+        QMouseEvent release(QEvent::MouseButtonRelease, end, surface->mapToGlobal(end),
+            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(surface, &release);
+        QVERIFY(pane.pan().x() > 0.0f);
+        QCOMPARE(pane.pan().y(), .25);
+    }
+
     void comparisonDragSlowsDownOnlyAtLowZoom()
     {
         PreviewPane pane("Test", "Fit");
         pane.resize(640, 400);
+        pane.setSurfaceActive(true);
         pane.show();
         QVERIFY(QTest::qWaitForWindowExposed(&pane));
         auto *surface = pane.surface();
         const QPoint start = surface->rect().center();
         const QPoint end = start + QPoint(12, 0);
+        const QPointF startGlobal = surface->mapToGlobal(QPointF(start));
+        const QPointF endGlobal = startGlobal + (end - start);
         const auto drag = [&](float zoom, bool comparison) {
             pane.setComparisonPan(comparison);
             pane.adoptView(zoom, 0, 0);
-            QMouseEvent press(QEvent::MouseButtonPress, start, surface->mapToGlobal(start),
+            QMouseEvent press(QEvent::MouseButtonPress, start, startGlobal,
                               Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-            QMouseEvent move(QEvent::MouseMove, end, surface->mapToGlobal(end),
-                             Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
-            QMouseEvent release(QEvent::MouseButtonRelease, end, surface->mapToGlobal(end),
-                                Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
             QApplication::sendEvent(surface, &press);
+            QMouseEvent move(QEvent::MouseMove, end, endGlobal,
+                             Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
             QApplication::sendEvent(surface, &move);
+            QMouseEvent release(QEvent::MouseButtonRelease, end, endGlobal,
+                                Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
             QApplication::sendEvent(surface, &release);
             return pane.pan().x();
         };
@@ -106,14 +214,18 @@ private slots:
     void letterboxedVideoUsesEqualPixelPanSensitivity()
     {
         PreviewPane pane(QStringLiteral("Wide video"),QStringLiteral("Fit"));
-        pane.resize(640,700);pane.setVideoSize(QSize(3840,2160));pane.show();
+        pane.resize(640,700);pane.setVideoSize(QSize(3840,2160));pane.setSurfaceActive(true);pane.show();
         QVERIFY(QTest::qWaitForWindowExposed(&pane));
         QWidget *surface=pane.surface();pane.adoptView(3,0,0);
         const QPointF start(surface->width()/2.0,surface->height()/2.0),end=start+QPointF(8,8);
+        const QPointF startGlobal = surface->mapToGlobal(start), endGlobal = startGlobal + (end - start);
         QSignalSpy changes(&pane,&PreviewPane::viewChanged);
-        QMouseEvent press(QEvent::MouseButtonPress,start,surface->mapToGlobal(start.toPoint()),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
-        QMouseEvent move(QEvent::MouseMove,end,surface->mapToGlobal(end.toPoint()),Qt::NoButton,Qt::LeftButton,Qt::NoModifier);
-        QCoreApplication::sendEvent(surface,&press);QCoreApplication::sendEvent(surface,&move);
+        QMouseEvent press(QEvent::MouseButtonPress,start,startGlobal,Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+        QCoreApplication::sendEvent(surface,&press);
+        QMouseEvent move(QEvent::MouseMove,end,endGlobal,Qt::NoButton,Qt::LeftButton,Qt::NoModifier);
+        QCoreApplication::sendEvent(surface,&move);
+        QMouseEvent release(QEvent::MouseButtonRelease,end,endGlobal,Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+        QCoreApplication::sendEvent(surface,&release);
         QVERIFY(!changes.isEmpty());
         const QSize fitted=QSize(3840,2160).scaled(surface->size(),Qt::KeepAspectRatio);
         const double x=changes.last()[1].toDouble()*(fitted.width()*3-surface->width())/2;

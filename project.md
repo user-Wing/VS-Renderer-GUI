@@ -37,8 +37,9 @@
 | 固定上游 + 完整 Native 补丁 | 保留本地扩展并可重新构建 | 不拼装 API14/18/20 不同版本 DLL 或补丁 |
 | 比对源像素与显示值分开 | `AnalysisPage::updatePixelReadouts` 按源坐标联动；`SourcePixelProbe.h` 和 Native 比对扩展提供转换前码值 | YUV 不由渲染 RGB 反算；交互重绘不继承静态图片媒体帧率；缩放移除固定倍率上限，Native 裁剪视口并映射 UV |
 | 启动期库预读 | `src/player/main.cpp` 用128KiB缓冲在低优先级线程读取FFmpeg；单文件解包后的Qt子进程共用 | 不照搬.NET图标和LakeUI设备预热，不额外提高进程优先级；首次解包单独计时 |
+| SRT 字幕与 Player 字号 | `config/player.ini` 的 `subtitle/style`、`subtitle/videoStyles`、`theme/fontScale` | 当前视频按来源路径或链接保存样式，逐视频样式优先，随后读取全局默认；未配置时使用内置样式。界面字号默认 100% |
 | Player 待机 | 首次打开建立本次登录的待机，`PlayerStandbyWin.h` 转交请求，窗口被接管后立即补建，单文件复用解包目录 | 49 MB 工作集预算，`tools/killvsp.c` 按路径关闭待机。Full 随包提供工具，单文件启动器将工具从 PE 资源释放到同目录 |
-| 软件播放同步与内存预算 | 上游线程/帧池/CPU 域按负载逐级调整；音频从60ms起按告警升至240ms，呈现允许最多250ms的平滑节奏容差；保留VSP的8K关键包参考帧追赶 | 不把显示器限帧记为解码丢帧；CPU预缩放仍默认关闭，8K逐帧实时按素材验收 |
+| 软件播放同步与内存预算 | 上游线程/帧池/CPU 域按负载逐级调整；音频按端点缓冲和解码块时长设置最低水位，默认目标从60ms起随告警增长，PCM 队列另外预留整块写入空间，呈现允许最多250ms的平滑节奏容差；保留VSP的8K关键包参考帧追赶 | 不把显示器限帧记为解码丢帧；CPU预缩放仍默认关闭，8K逐帧实时按素材验收 |
 | AI 字幕外置推理 | 固定 main + #36/#37 Native 音频 tap；Qt 有界传 PCM 到外置 worker，跳转按 generation 隔离 | 模型独立打包并由组件下载器安装；保留旧 GGUF 配置兼容，不移植上游 VB 页面 |
 | Shader 平面输出 | `third_party/vsr-placebo` 直接回读 YUV 平面、合并增强 hooks，独立命名空间与 color 依赖 | 保留标准 placebo 插件作为缺少组件时的兼容路径；不把 VS 吞吐当作 Native 播放帧率 |
 | Full/Lite 原生 Anime4K | `PlayerBuiltinProfiles.h` 定义六档；AFast CNN 使用 `Anime4KFast.h`，A CNN/AFast 1X 使用内置 HLSL 包；1X 按源尺寸处理后交给第二上采样，旧 no CNN 配置一次迁移 | 内置字节码更新仍须重建并验证像素；Full/Lite 内置档位不回退 GLSL；不兼容色彩或模型失败时明确提示并退回 D3D11，保留播放控制 |
@@ -66,6 +67,7 @@
 | `src/update/` | `PortableUpdater`、`ComponentDownloads` |
 | `assets/`、`third_party/` | 图标/语言/滤镜资源与第三方来源、运行时说明和许可 |
 | `patches/`、`tools/` | 固定上游补丁；构建、部署、打包和测量脚本 |
+| `plugins/3fui-dolby-conversion/` | 复用 3FUI「准备文件」页，识别 P5 RPU 并为原生队列生成 BT.2020 PQ 预设副本 |
 | `tools/sr-pareto/` | 独立超分算法 Pareto HTML 模板；JSON 的 `preview: true` 点不计入前沿、可隐藏，使用见目录内 README |
 | `tests/` | 可执行回归测试源码与小型 fixtures，保留按模块划分 |
 | `docs/` | 按任务组织的现行操作指南，不放逐版本测试/发布流水 |
@@ -78,13 +80,17 @@
 
 ## 5. UI 地图
 
-Renderer手动预览入口为`MainWindow::validateScript`；加路、换源和载入预设不触发预览，`RenderRoute::reset`清理旧输出。`CompareView`按处理路数维护标题。Player的`setMinimalMode`使用待恢复时间戳重新打开解码器，保留播放/暂停意图；底栏提示区仅占一行。
+Renderer手动预览入口为`MainWindow::validateScript`；加路、换源和载入预设不触发预览，`RenderRoute::reset`清理旧输出。`CompareView`按处理路数维护标题。Player的`setMinimalMode`使用待恢复时间戳重新打开解码器，保留播放/暂停意图；底栏提示区仅占一行。Renderer 的透明参数、选区和底栏约定见 [界面验收规则](docs/ui-text-map.md#renderer-界面验收规则)。
 
 | 入口与导航 | 文件 |
 | --- | --- |
 | Renderer：左栏展开导航 → 工作台导入 → 时间组/处理链 → 参数/脚本 → 源与输出预览 | `src/app/MainWindow*.cpp`、`src/ui/NavigationIcons.h`、`ParameterEditor.cpp`、`CompareView.cpp` |
+| Renderer：原画面框选、局部作用与差异路 | `PreviewPane.cpp` 换算源像素与屏幕拖动坐标，`FilterGraph` 保存范围，`VpyScriptBuilder` 和 `assets/regions.py` 生成遮罩。第一路异步预览由 `MainWindow::renderPrimaryRoute` 处理。`MainWindowRoutes.cpp` 创建差异路，减路时先更新路索引再通知 `CompareView` |
+| Renderer：左侧码流分析／顶部入口 → CodecScope | `BitstreamAnalysisView.cpp` 维护全片时间轴；`BitstreamAnalysis.cpp` 用 FFprobe 索引视频轨，按需用本机解析器和 FFmpeg 读取当前帧附近的语法；`BitstreamAnalysisPlugins.cpp` 执行本地 NAL／SEI 插件 |
+| Renderer：论坛社区 → 下载 | `CommunityPage.cpp` 获取网站配置，`AListDownloadPage.cpp` 匿名展开公开目录并调用随包的 aria2-next |
 | 社区：公开教程三栏、论坛阅读与发布 | `src/ui/CommunityPage.cpp` 管 API、教程树、章节树和账号窗口，`CommunityMarkdownEditor.cpp` 管草稿与上传，`CommunityWebView.cpp` 管 Vditor 本地消息及站点会话，背景键 `VSR-Community` |
 | 3FUI 导出：参数面板 → VS Renderer 导出插件 → Renderer 导出设置 | `plugins/3fui-export-bridge` 的底栏保持在宿主 LakeUI 面板的绘制层，`src/main.cpp` 在当前用户会话接收命令，`ExportWindow.cpp` 填入命令并保存历史 |
+| Renderer：路与时间组选段 → 独立导出队列 | `ExportWindow.cpp` 冻结 VPY，`ExportPipeline.cpp` 校验映射并从 VPY 读取选段的时间基，再为 FFmpeg 设置原片的音频和字幕起点 |
 | Renderer 设置：基本、主题、FFmpeg、论坛、快捷键、右键、快照和恢复、版本与组件 | `MainWindow::buildSettingsPage` 组装；`PageTheme.h` 管主题；`MainWindowPreviewActions.cpp` 管按键和右键；`ProjectProtection.inc` 管自动保存与手动恢复；`ShortcutTable.h` 与 `PlayerMenu.cpp` 供两端复用 |
 | Agent：发送键旁来源/模型/思考 → 对话；功能 → Skills/AGENTS、MCP/npm；自动队列 → 子会话；Token → 上下文整理 | `AgentPage.*`/`AgentPageDialogs.cpp`组装页面；`AgentComposer`管输入预览/补全，`AgentChoicePopup`管三类圆角选择浮层，`AgentMarkdownView`管消息排版与轮次过程折叠；`MainWindowAgent.cpp`注册工具，`MainWindowAgentFeatures.cpp`连接服务，`MainWindowAgentInteractions.cpp`路由命令/引用/能力；索引4，背景键`VSR-Agent` |
 | 图像分析比对：多源 → 偏移/布局 → 同坐标 RGB/原始 YUV → 对比画布导出 | `src/ui/AnalysisPage.cpp`、`MultiCompareView.cpp`、`AnalysisExport.cpp`；OpenNGU 经 `ShaderPackage` 加载，缩小默认 D3D11；该核暂不支持一致的 VS 画布导出；Native 扩展见 `patches/3fp-api20-analysis-probe.patch` |
@@ -109,6 +115,7 @@ Cube 通过 Renderer 的普通滤镜节点和 Player 右键菜单使用。`CubeL
 | VS 插件 | BM3D 11.0、BM3Dvk2 1.0、BestSource 22；其余随运行时保留 | 对应滤镜不可用；不能用 API3 DLL 替代 |
 | FFF.Native | API20 / 固定 `85f514b`；标准脚本应用 `3fp-vsp-upstream-20261115.patch` 和 `3fp-vsr-preview.patch` 并复制本库头文件；snapshot v23 / 608 字节、外部帧v2 / 240字节，动态 C ABI | 原生播放/呈现不可用；旧内核缺少整帧布局时无法复制该画面 |
 | FFmpeg | full09＋SVT420修正发行版（2026-11-15），AVX2；shared ABI：63/63/61/7/10/12，来源哈希见 `tools/ffmpeg-source.json`；编译原生VS源需设置 `VSR_FFMPEG_ROOT` | 相应解码/导出失败，单文件启动器先检查组件；SDK缺失时CMake明确失败 |
+| CodecScope | 固定为博客使用的 `66fbf0e`，由 `tools/stage-codecscope.ps1` 编译；Full 在 `tools/codecscope` 附带独立解析器、GPLv2 许可与对应源码 | 保留 FFprobe 的媒体信息与 FFmpeg 支持的头部追踪 |
 | GLSL / RIFE | 随包 shader 与 NCNN 模型，`stage-shaders.ps1` / `install-analysis-plugins.ps1` | 相应增强不可用；RIFE 需要 Vulkan |
 | GLSL 转换组件 | `tools/shader-tools/` 中的 glslc、SPIRV-Cross 及配套依赖，由 `tools/stage-shader-tools.py` 整理；HLSL 用 D3DCompiler 编译 | 缺失时不能导入 GLSL；原生 HLSL 不调用 GLSL 转换工具，逐帧播放仅执行已编译字节码 |
 | libVLC / LAV / madVR | Full 可选后端，stage 脚本及各自许可 | 对应后端不可用，PlayerLite 不包含 |
@@ -155,15 +162,15 @@ Native 高风险集中于 `.deps/fff-vsp-120/FFF.Native/3FP/Core/PlayerSession.c
 
 1. 明确变更范围，复现问题；修改相关模块，构建并运行对应测试。测试选择与结果写入 [版本测试台账](development/validation.md)，步骤见 [构建](docs/dependencies.md) / [测量](docs/performance-debugging.md)。
 2. Native 用 API20 固定脚本和补丁；历史 API14/18 脚本只用于对应基线。GUI 使用 CMake preset。
-3. 1.2.1 本机 Full 目录为 `dist/VS-GUI-Full`。单文件从 `build/playerlite-runtime-1.2.1` 暂存生成，成品为 `dist/VS-Player.exe`；Full 发布附件为 `dist/1.2.1.7z`。两者的可写配置都在各自程序旁的 `config/`。每次交付都把已验证的程序文件合并到当前安装，保留用户配置与自定义内容。Full 压缩包的唯一顶层目录固定为 `VS-GUI-Full`。
-4. 使用 `package-portable.ps1` 生成 Full。单文件脚本 `package-playerlite-single.ps1` 从当前版本暂存生成 Fast LZMA2 压缩的 7z 载荷，`playerlite-launcher.c` 调用 Windows `tar.exe` 解包。两种发行均排除用户主题和配置。完整流程见 [便携更新](docs/portable-updates.md)。
+3. 每次交付先更新本机 `dist/VS-GUI-Full`，保留用户配置和自定义内容。如果此目录的 VSCap 正在运行，自动结束进程，更新后从同一目录重启并确认新进程启动。Full 压缩包的唯一顶层目录固定为 `VS-GUI-Full`。
+4. 验证本机安装后再用 `package-portable.ps1` 从该目录暂存并生成 `dist/<版本>.7z`。单文件脚本 `package-playerlite-single.ps1` 从当前版本暂存生成 Fast LZMA2 压缩的 7z 载荷，`playerlite-launcher.c` 调用 Windows `tar.exe` 解包。两种发行均排除用户主题和配置。完整流程见 [便携更新](docs/portable-updates.md)。
 5. 解压、依赖、启动、配置和清单验证后才可报告包完成；源码推送、草稿、附件上传、正式发布分别记录，需要相应任务授权。
 
 文档纪律：结构/决策变化当天更新本地图；操作变化只改对应 docs 指南；用户可见变化写 changelog；测试按版本与轮次更新同一台账，不新建 `docs/update-版本.md`、`validation-版本.md`。原始日志留 `build/`，必要证据放 `development/evidence/`；不携带用户媒体。README、本地测试数据和开发记录不得混入上游 PR。
 
 ## 10. 当前状态
 
-当前源码版本 **1.2.1**。截图颜色入口为 `ScreenshotColor.h`、`DesktopCapture.cpp`、`ScreenshotPng.h` 和 `ImageHdrSurface.cpp`；视频源帧截图入口保持既有行为。WGC 编译需要 MSVC C++ 工具和 Windows SDK C++/WinRT（`tools/build-wgc.ps1`），运行仅依赖系统 Windows API；`VSR_BUILD_WGC_BRIDGE=OFF` 可仅构建 DXGI/传统回退。实际 HDR/ACM/DPI/多 GPU 覆盖需另行实机验收。
+当前源码版本 **1.2.2**。截图颜色入口为 `ScreenshotColor.h`、`DesktopCapture.cpp`、`ScreenshotPng.h` 和 `ImageHdrSurface.cpp`；视频源帧截图入口保持既有行为。WGC 编译需要 MSVC C++ 工具和 Windows SDK C++/WinRT（`tools/build-wgc.ps1`），运行仅依赖系统 Windows API；`VSR_BUILD_WGC_BRIDGE=OFF` 可仅构建 DXGI/传统回退。实际 HDR/ACM/DPI/多 GPU 覆盖需另行实机验收。
 
 本地 1.2.1 Full 已部署至 `dist/VS-GUI-Full/`，这是桌面 Renderer 和 Player 快捷方式使用的目录。公开教程、论坛发布、Cube 和 Explorer 缩略图的验收见 [版本测试台账](development/validation.md)。
 

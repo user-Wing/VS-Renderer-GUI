@@ -8,6 +8,7 @@
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
+#include <QStyledItemDelegate>
 #include <QVBoxLayout>
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -17,6 +18,32 @@
 #include "graph/PresetStore.h"
 
 namespace vsr {
+namespace {
+class TimeGroupNameEditor final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void setEditorData(QWidget *editor, const QModelIndex &index) const override
+    {
+        auto *name = qobject_cast<QLineEdit *>(editor);
+        name->setText(index.data(Qt::UserRole).toString());
+        name->selectAll();
+    }
+    void setModelData(QWidget *editor, QAbstractItemModel *model, const QModelIndex &index) const override
+    {
+        const auto name = qobject_cast<QLineEdit *>(editor)->text().trimmed();
+        if (!name.isEmpty()) model->setData(index, name, Qt::UserRole);
+    }
+};
+
+void showTimeGroup(QListWidgetItem *item, const FilterTimeGroup &group)
+{
+    const auto begin = group.startFrame >= 0 ? QString("#%1 帧").arg(group.startFrame) : QString("%1 秒").arg(group.startSeconds);
+    item->setText(group.name + " · " + begin + (group.script.isEmpty() ? QString() : QStringLiteral(" · VPY")));
+    item->setData(Qt::UserRole, group.name);
+    item->setFlags(item->flags() | Qt::ItemIsEditable);
+}
+}
+
 bool MainWindow::openPlayerSource(const QString &path,qint64 loopIn,qint64 loopOut) {
     if((loopIn>=0 || loopOut>=0) && (loopIn<0 || loopOut<=loopIn))return false;
     if(!confirmProjectReplacement() || !loadSource(path))return false;
@@ -59,30 +86,66 @@ void MainWindow::replaceTimeGroups(const QList<FilterTimeGroup> &groups){
 void MainWindow::refreshTimeGroups(int selected){
     QTimer::singleShot(0,this,&MainWindow::checkpointProject);
     timeGroupIndex_=qBound(0,selected,int(timeGroups_.size())-1);graph_=timeGroups_[timeGroupIndex_].graph;
-    const QSignalBlocker listBlock(timeGroupList_),startBlock(groupStart_),nameBlock(groupName_),frameBlock(groupFrame_);
+    const QSignalBlocker listBlock(timeGroupList_);
     timeGroupList_->clear();
-    for(int i=0;i<timeGroups_.size();++i){const auto &g=timeGroups_[i];const auto begin=g.startFrame>=0?QString("#%1 帧").arg(g.startFrame):QString("%1 秒").arg(g.startSeconds);timeGroupList_->addItem(g.name+" · "+begin+(g.script.isEmpty()?QString():QStringLiteral(" · VPY")));}
-    timeGroupList_->setCurrentRow(timeGroupIndex_);groupName_->setText(timeGroups_[timeGroupIndex_].name);
+    for (const auto &group : timeGroups_) showTimeGroup(new QListWidgetItem(timeGroupList_), group);
+    timeGroupList_->setCurrentRow(timeGroupIndex_);
+    updateTimeGroupBounds();
+    refreshPipeline(graph_.nodes().isEmpty()?-1:0);
+}
+
+void MainWindow::updateTimeGroupBounds()
+{
+    const QSignalBlocker startBlock(groupStart_), frameBlock(groupFrame_);
     groupStart_->setRange(0,8640000);
     groupStart_->setValue(int(timeGroups_[timeGroupIndex_].startSeconds));groupStart_->setEnabled(timeGroupIndex_>0);
-    if(timeGroups_[timeGroupIndex_].startFrame>=0&&sourceFpsNumerator_>0)groupStart_->setToolTip(QStringLiteral("精确起点：%1 秒；下方帧号为准，秒输入用于整秒跳转。").arg(double(timeGroups_[timeGroupIndex_].startFrame)*sourceFpsDenominator_/sourceFpsNumerator_,0,'f',6));else groupStart_->setToolTip({});
+    if(timeGroups_[timeGroupIndex_].startFrame>=0&&sourceFpsNumerator_>0)groupStart_->setToolTip(QStringLiteral("精确起点 %1 秒，右侧为对应源帧。秒输入用于整秒跳转。").arg(double(timeGroups_[timeGroupIndex_].startFrame)*sourceFpsDenominator_/sourceFpsNumerator_,0,'f',6));else groupStart_->setToolTip({});
     const bool fpsKnown=sourceFpsNumerator_>0 && sourceFpsDenominator_>0;
     const qint64 minimum=timeGroupIndex_?groupFrameBoundary(timeGroups_[timeGroupIndex_-1])+1:0;
     const qint64 maximum=timeGroupIndex_+1<timeGroups_.size()?groupFrameBoundary(timeGroups_[timeGroupIndex_+1])-1:sourceTotalFrames_>0?sourceTotalFrames_-1:INT_MAX;
     groupFrame_->setRange(int(qMin<qint64>(minimum,INT_MAX)),int(qBound<qint64>(minimum,maximum,INT_MAX)));groupFrame_->setValue(int(groupFrameBoundary(timeGroups_[timeGroupIndex_])));groupFrame_->setEnabled(timeGroupIndex_>0&&fpsKnown);
-    refreshPipeline(graph_.nodes().isEmpty()?-1:0);
 }
 QWidget *MainWindow::buildTimeGroups(){
     auto *panel=new QWidget(this);panel->setObjectName("rendererTimeGroups");auto *layout=new QVBoxLayout(panel);layout->setContentsMargins(8,8,8,8);
-    layout->addWidget(new QLabel(QStringLiteral("当前时间组 · CFR源帧边界（帧号从0开始）"),panel));
+    layout->addWidget(new QLabel(QStringLiteral("当前时间组"),panel));
     timeGroupList_=new QListWidget(panel);timeGroupList_->setObjectName("rendererTimeGroupList");timeGroupList_->setContextMenuPolicy(Qt::CustomContextMenu);layout->addWidget(timeGroupList_,1);
-    groupName_=new QLineEdit(panel);groupName_->setObjectName("rendererTimeGroupName");layout->addWidget(groupName_);
-    groupStart_=new QSpinBox(panel);groupStart_->setObjectName("rendererTimeGroupStart");groupStart_->setSuffix(QStringLiteral(" 秒开始"));layout->addWidget(groupStart_);
-    groupFrame_=new QSpinBox(panel);groupFrame_->setObjectName("rendererTimeGroupFrame");groupFrame_->setRange(0,INT_MAX);groupFrame_->setSuffix(QStringLiteral(" 帧开始（源帧，0基）"));layout->addWidget(groupFrame_);
-    auto *hint=new QLabel(QStringLiteral("精确帧通过源帧号实现"),panel);hint->setObjectName("rendererFrameBoundaryHint");layout->addWidget(hint);
-    auto *row=new QHBoxLayout;auto *add=new QPushButton(QStringLiteral("新建时间组"),panel);auto *remove=new QPushButton(QStringLiteral("删除"),panel);row->addWidget(add);row->addWidget(remove);layout->addLayout(row);
+    timeGroupList_->setEditTriggers(QAbstractItemView::EditKeyPressed);
+    timeGroupList_->setItemDelegate(new TimeGroupNameEditor(timeGroupList_));
+    connect(timeGroupList_, &QListWidget::itemDoubleClicked, timeGroupList_, &QListWidget::editItem);
+    auto *bounds = new QHBoxLayout;
+    bounds->setSpacing(4);
+    groupStart_=new QSpinBox(panel);groupStart_->setObjectName("rendererTimeGroupStart");groupStart_->setSuffix(QStringLiteral(" 秒开始"));
+    groupFrame_=new QSpinBox(panel);groupFrame_->setObjectName("rendererTimeGroupFrame");groupFrame_->setRange(0,INT_MAX);groupFrame_->setSuffix(QStringLiteral(" 帧开始"));
+    groupFrame_->setToolTip(QStringLiteral("按 CFR 源帧设置边界。源帧号从 0 开始，新时间组包含此帧。"));
+    for (auto *input : {groupStart_, groupFrame_}) {
+        input->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        bounds->addWidget(input, 1);
+    }
+    layout->addLayout(bounds);
+    auto *row = new QHBoxLayout;
+    row->setSpacing(4);
+    auto *add = new QPushButton(QStringLiteral("新建时间组"), panel);
+    auto *addFrame = new QPushButton(QStringLiteral("按帧新建"), panel);
+    auto *remove = new QPushButton(QStringLiteral("删除"), panel);
+    addFrame->setObjectName("rendererAddFrameGroup");
+    for (auto *button : {add, addFrame, remove}) {
+        button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        row->addWidget(button);
+    }
+    row->addStretch();
+    layout->addLayout(row);
     connect(timeGroupList_,&QListWidget::currentRowChanged,this,[this](int index){if(index<0)return;timeGroups_=currentTimeGroups();refreshTimeGroups(index);});
-    connect(groupName_,&QLineEdit::editingFinished,this,[this]{timeGroups_=currentTimeGroups();timeGroups_[timeGroupIndex_].name=groupName_->text().trimmed();refreshTimeGroups(timeGroupIndex_);activePreset_.clear();});
+    connect(timeGroupList_, &QListWidget::itemChanged, this, [this](QListWidgetItem *item) {
+        const int row = timeGroupList_->row(item);
+        const auto name = item->data(Qt::UserRole).toString();
+        if (row < 0 || row >= timeGroups_.size() || name == timeGroups_[row].name) return;
+        timeGroups_ = currentTimeGroups();
+        timeGroups_[row].name = name;
+        const QSignalBlocker block(timeGroupList_);
+        showTimeGroup(item, timeGroups_[row]);
+        activePreset_.clear();
+        checkpointProject();
+    });
     connect(groupStart_,&QSpinBox::valueChanged,this,[this](int value){
         timeGroups_=currentTimeGroups();auto candidate=timeGroups_[timeGroupIndex_];candidate.startSeconds=value;candidate.startFrame=-1;
         if(sourceFpsNumerator_>0&&sourceFpsDenominator_>0){candidate.startFrame=groupFrameBoundary(candidate);if((timeGroupIndex_&&candidate.startFrame<=groupFrameBoundary(timeGroups_[timeGroupIndex_-1]))||(timeGroupIndex_+1<timeGroups_.size()&&candidate.startFrame>=groupFrameBoundary(timeGroups_[timeGroupIndex_+1]))){setStatus(QStringLiteral("起点与相邻时间组重叠。"),true);refreshTimeGroups(timeGroupIndex_);return;}}
@@ -96,7 +159,6 @@ QWidget *MainWindow::buildTimeGroups(){
         int index=0;for(const auto &group:timeGroups_){const auto at=known?groupFrameBoundary(group):group.startSeconds;const auto next=known?added.startFrame:second;if(at==next){setStatus(QStringLiteral("该起点已有时间组。"),true);return;}if(at<next)++index;}
         timeGroups_.insert(index,added);activePreset_.clear();refreshTimeGroups(index);
     });
-    auto *addFrame=new QPushButton(QStringLiteral("按帧新建…"),panel);addFrame->setObjectName("rendererAddFrameGroup");layout->addWidget(addFrame);
     connect(addFrame,&QPushButton::clicked,this,[this]{
         if(sourceFpsNumerator_<=0||sourceFpsDenominator_<=0){setStatus(QStringLiteral("请先打开CFR源并等待媒体信息就绪。"),true);return;}
         timeGroups_=currentTimeGroups();bool ok=false;const int frame=QInputDialog::getInt(this,QStringLiteral("按源帧建立时间组"),QStringLiteral("源帧号（从0开始；新时间组包含此帧）"),qMax(1,int(sourcePlayer_->snapshot().frameIndex)),1,sourceTotalFrames_>1?sourceTotalFrames_-1:INT_MAX,1,&ok);if(!ok)return;
@@ -110,6 +172,12 @@ QWidget *MainWindow::buildTimeGroups(){
         const auto action=menu.exec(timeGroupList_->viewport()->mapToGlobal(point));if(action==copy){copiedFilters_=graph_;copiedGroupScript_=currentTimeGroups()[timeGroupIndex_].script;hasCopiedFilters_=true;}else if(action==paste){graph_=copiedFilters_;timeGroups_[timeGroupIndex_].graph=graph_;timeGroups_[timeGroupIndex_].script=copiedGroupScript_;activePreset_.clear();refreshPipeline(graph_.nodes().isEmpty()?-1:0);}
     });
     // Parameter editor is constructed by the adjacent column afterwards.
-    const QSignalBlocker block(timeGroupList_);timeGroupList_->addItem(QStringLiteral("全片 · 0–片尾 秒"));timeGroupList_->setCurrentRow(0);groupStart_->setRange(0,0);groupStart_->setEnabled(false);groupName_->setText(QStringLiteral("全片"));return panel;
+    const QSignalBlocker block(timeGroupList_);
+    showTimeGroup(new QListWidgetItem(timeGroupList_), {QStringLiteral("全片"), 0, {}});
+    timeGroupList_->setCurrentRow(0);
+    groupStart_->setRange(0, 0);
+    groupStart_->setEnabled(false);
+    groupFrame_->setEnabled(false);
+    return panel;
 }
 }

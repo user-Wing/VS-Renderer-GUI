@@ -12,6 +12,17 @@
 #include <QRegularExpression>
 
 namespace vsr {
+bool FilterCatalog::supportsRegions(const QString &id)
+{
+    static const QSet<QString> incompatible{
+        "trim", "crop", "transpose", "assume_fps", "depth", "resize", "descale", "anime4k",
+        "ncnn_still", "rife", "mvtools", "qtgmc", "bwdif", "vivtc", "znedi3", "eedi3", "sangnom",
+        "bm3d", "ccd", "clahe", "smdegrain", "deband",
+        "sharpen_edges", "crispen_edges", "enhance_detail"
+    };
+    return !incompatible.contains(id);
+}
+
 namespace {
 
 ParameterDefinition integer(QString id, QString label, int value, int minimum, int maximum, int step = 1)
@@ -40,6 +51,24 @@ ParameterDefinition file(QString id, QString label, QString value)
     return {std::move(id), std::move(label), ParameterType::File, std::move(value), 0, 0, 0, {}};
 }
 
+QList<ParameterDefinition> shaderParameters(bool regional)
+{
+    QList<ParameterDefinition> parameters{
+        choice("category", "功能分类", "全部", FilterCatalog::shaderCategories()),
+        choice("mode", "着色器", "anime4k-mode-a.glsl", {"OpenNGU-AA-Medium-BestMatch-2x-SDR.glsl", "anime4k-mode-a.glsl", "anime4k-a-fast.glsl", "anime4k-1x.glsl", "anime4k-v4-a+a.glsl", "anime4k-v4-c+a.glsl", "moesr-50k.glsl", "自定义 GLSL"}),
+        file("shader", "自定义 GLSL/HLSL 位置", "")};
+    if (!regional) parameters.append(choice("output_mode", "输出方式", "倍率", {"倍率", "指定分辨率"}));
+    parameters.append(choice("scale", "输出倍率", "2×", {"0.5×", "1×", "2×", "3×", "4×"}));
+    if (!regional) {
+        parameters.append(integer("width", "输出宽度", 1920, 2, 65536));
+        parameters.append(integer("height", "输出高度", 1080, 2, 65536));
+        parameters.append(boolean("keep_aspect", "保持宽高比", true));
+        parameters.append(choice("dimension_axis", "", "width", {"width", "height"}));
+    }
+    parameters.append(boolean("hlsl", "以 HLSL 执行", true));
+    return parameters;
+}
+
 const QList<FilterDefinition> &catalog() {
     static const QList<FilterDefinition> result = [] {
     QList<FilterDefinition> catalog = {
@@ -64,11 +93,9 @@ const QList<FilterDefinition> &catalog() {
      {choice("model", "模型", "AnimeJaNai-V2-2x-Compact-36K", {"AnimeJaNai-V2-2x-Compact-36K"}), integer("gpu", "Vulkan GPU 编号", 0, 0, 15)}},
     {"anime4k", "mpv GLSL/HLSL 着色器", "GPU 超分与着色器", "placebo",
      "按功能选择 GLSL/HLSL；GLSL 支持 VS 编码导出，原生 HLSL 放在处理链末尾用于 D3D11 预览。NIS 标明 NVIDIA 来源但并非 N 卡独占；DP4A 版本需要整数点积支持。补帧请使用 RIFE / MVTools 节点。",
-     {choice("category", "功能分类", "全部", FilterCatalog::shaderCategories()), choice("mode", "着色器", "anime4k-mode-a.glsl", {"OpenNGU-AA-Medium-BestMatch-2x-SDR.glsl", "anime4k-mode-a.glsl", "anime4k-a-fast.glsl", "anime4k-1x.glsl", "anime4k-v4-a+a.glsl", "anime4k-v4-c+a.glsl", "moesr-50k.glsl", "自定义 GLSL"}), file("shader", "自定义 GLSL/HLSL 位置", ""),
-      choice("output_mode", "输出方式", "倍率", {"倍率", "指定分辨率"}),
-      choice("scale", "输出倍率", "2×", {"0.5×", "1×", "2×", "3×", "4×"}),
-      integer("width", "输出宽度", 1920, 2, 65536), integer("height", "输出高度", 1080, 2, 65536),
-      boolean("keep_aspect", "保持宽高比", true), choice("dimension_axis", "", "width", {"width", "height"}), boolean("hlsl", "以 HLSL 执行", true)}},
+     shaderParameters(false)},
+    {"anime4k_region", "mpv HLSL/GLSL 着色器 框选模式", "GPU 超分与着色器", "placebo",
+     "按输出倍率运行着色器，缩回 1× 后只合成到启用的作用范围。", shaderParameters(true)},
     {"remove_grain", "RemoveGrain", "降噪", "rgvs", "VCB 教程中的基础空间降噪。",
      {integer("mode", "模式", 20, 0, 28)}},
     {"bilateral", "Bilateral", "降噪", "vszip", "VSZip 双边滤波，注意纹理损失。",
@@ -202,7 +229,7 @@ const QList<FilterDefinition> &catalog() {
     while(files.hasNext())choices.append(shaders.relativeFilePath(files.next()));
     if(QFileInfo::exists(shaders.filePath("mpv-shaders.7z"))){QFile manifest(shaders.filePath("mpv-shaders/manifest.json"));if(manifest.open(QIODevice::ReadOnly))for(const auto &entry:QJsonDocument::fromJson(manifest.readAll()).object().value("files").toArray()){const auto item=entry.toObject();const auto name="mpv-shaders/"+item.value("path").toString();if(item.value("shader").toBool() && !choices.contains(name))choices.append(name);}}
     choices.sort(Qt::CaseInsensitive);
-    for(auto &definition:catalog)if(definition.id=="anime4k")for(auto &parameter:definition.parameters)if(parameter.id=="mode") {
+    for(auto &definition:catalog)if(FilterCatalog::isShader(definition.id))for(auto &parameter:definition.parameters)if(parameter.id=="mode") {
         parameter.choices.removeAll("自定义 GLSL");
         for(const auto &name:choices)if(!parameter.choices.contains(name))parameter.choices.append(name);
         parameter.choices.append("自定义 GLSL");

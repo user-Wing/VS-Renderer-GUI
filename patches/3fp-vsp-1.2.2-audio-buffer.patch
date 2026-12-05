@@ -1,0 +1,167 @@
+diff --git a/FFF.Native/3FP/Core/PlayerSession.cpp b/FFF.Native/3FP/Core/PlayerSession.cpp
+--- a/FFF.Native/3FP/Core/PlayerSession.cpp
++++ b/FFF.Native/3FP/Core/PlayerSession.cpp
+@@ -1837,6 +1837,15 @@
+     return std::clamp(frames, MinimumQueuedVideoFrames, MaximumSoftwareLookAheadFrames);
+ }
+ 
++// One queued PCM block can be partially consumed, and the next decoded
++// block still needs a complete allocation. Opus can carry 120 ms per packet.
++constexpr std::int64_t MaxBufferedAudioBlock100ns = 1'200'000;
++constexpr std::int64_t AudioPcmBlockHeadroom100ns = 2 * MaxBufferedAudioBlock100ns;
++
++std::int64_t PlayerSession::AudioBufferFloor100ns() const noexcept {
++    return audioRenderer_ ? audioRenderer_->DeviceBufferDuration100ns() + audioFrameDuration100ns_ : 0;
++}
++
+ void PlayerSession::AttachMemoryBudgetLedger() noexcept {
+     auto& arbiter = FFFPlayer::MemoryBudgetArbiter::Instance();
+     if (!arbiter.Active()) return;
+@@ -1867,12 +1876,14 @@
+         return;
+     }
+ 
+-    // Audio: floor = 1 x AudioMaximum (240 ms at profile 0), ceiling = 2 x floor.
+-    // That is the same 90/180 KiB the scheme quotes for stereo float32.
++    // The fill watermark is measured in playable frames. The memory
++    // budget also has to cover a partially consumed block and the next write.
+     const std::uint64_t audioBytesPerSecond = AudioBytesPerSecond();
+     if (audioBytesPerSecond != 0) {
+         FFFPlayer::MemClaim claim{};
+-        claim.floorBytes = static_cast<std::uint64_t>(performance_.AudioMaximum100ns()) *
++        const auto watermark = (std::max)(performance_.AudioMaximum100ns(),
++            audioRenderer_->DeviceBufferDuration100ns() + MaxBufferedAudioBlock100ns);
++        claim.floorBytes = static_cast<std::uint64_t>(watermark + AudioPcmBlockHeadroom100ns) *
+             audioBytesPerSecond / 10'000'000ull;
+         claim.ceilingBytes = claim.floorBytes * 2;
+         claim.targetBytes = claim.floorBytes;
+@@ -1945,8 +1956,8 @@
+         // one notch too far. Put it back, then refuse to move again for a minute --
+         // repeated sawtooth correction is worse than a level that is 30 ms too deep.
+         if (underruns > audioWatermarkUnderrunBaseline_) {
+-            audioTargetBuffer100ns_ = (std::min)(performance_.AudioMaximum100ns(),
+-                audioTargetBuffer100ns_ + kAudioTargetBufferStep100ns);
++            audioTargetBuffer100ns_ = (std::max)(AudioBufferFloor100ns(),
++                (std::min)(performance_.AudioMaximum100ns(), audioTargetBuffer100ns_ + kAudioTargetBufferStep100ns));
+             ++audioRollbackCount_;
+             audioWatermarkUnderrunBaseline_ = underruns;
+             audioDecreaseLockUntil100ns_ = now100ns + 60'000'000;   // 60 s == 60'000'000 x 100 ns
+@@ -1959,7 +1970,8 @@
+     // The floor is the scheme's max(2 x device buffer, 120 ms): below the device
+     // buffer the renderer cannot help but starve, and 120 ms is the move floor the
+     // policy already uses for interactive moves.
+-    const auto minimumTarget100ns = (std::max)(deviceFloor * 2, performance_.AudioMoveFloor100ns());
++    const auto minimumTarget100ns = (std::max)({
++        AudioBufferFloor100ns(), deviceFloor * 2, performance_.AudioMoveFloor100ns()});
+     if (audioTargetBuffer100ns_ <= minimumTarget100ns) return;
+     const auto buffered = audioRenderer_->Buffered100ns();
+     // Calm means "comfortably fed but not pinned at the ceiling": between half and
+@@ -2007,8 +2019,11 @@
+     floors.videoBytes = 3 * frameBytes;      // three decoded pictures
+     floors.decodeBytes = 8 * frameBytes;     // the thread ladder's 8 frame threads
+     floors.renderBytes = frameBytes;         // the single texture slot
+-    floors.audioBytes = static_cast<std::uint64_t>(performance_.AudioMaximum100ns()) *
+-        AudioBytesPerSecond() / 10'000'000ull;
++    if (audioRenderer_)
++        floors.audioBytes = static_cast<std::uint64_t>(
++            (std::max)(performance_.AudioMaximum100ns(),
++                audioRenderer_->DeviceBufferDuration100ns() + MaxBufferedAudioBlock100ns) +
++            AudioPcmBlockHeadroom100ns) * AudioBytesPerSecond() / 10'000'000ull;
+     floors.prefetchBytes = 0;                // the cache has no floor by design
+ 
+     FFFPlayer::MemBudgetMath::MemorySample sample{};
+@@ -2421,8 +2436,8 @@
+     Enqueue([this, decodeAdapterIndex, videoBufferPolicy, audioBufferPolicy] {
+         decodeAdapterIndex_ = decodeAdapterIndex;
+         performance_ = {videoBufferPolicy, audioBufferPolicy};
+-        audioTargetBuffer100ns_ = performance_.AudioInitial100ns();
+-        // docs/108 M-14: the audio floor is 1 x AudioMaximum, so a profile switch
++        audioTargetBuffer100ns_ = (std::max)(performance_.AudioInitial100ns(), AudioBufferFloor100ns());
++        // The audio budget includes the profile's maximum watermark. A profile switch
+         // changes the claim itself. Re-attaching re-samples the budget and re-places
+         // every claim with the new profile instead of leaving the old floor behind.
+         if (memoryBudgetAttached_) AttachMemoryBudgetLedger();
+@@ -6741,6 +6756,7 @@
+     stillDisplayWidth_ = 0;
+     stillDisplayHeight_ = 0;
+     // A new file is a new audio-pool round: back to the default target.
++    audioFrameDuration100ns_ = 0;
+     audioTargetBuffer100ns_ = performance_.AudioInitial100ns();
+     seenAudioUnderruns_ = 0;
+     seenAudioJitterFrames_ = 0;
+@@ -8244,8 +8260,7 @@
+         track(audioRenderer_->DroppedOverlapFrames(), seenAudioDroppedOverlap_);
+         if (grew) {
+             const auto previousTarget = audioTargetBuffer100ns_;
+-            const auto deviceFloor = audioRenderer_->DeviceBufferDuration100ns();
+-            audioTargetBuffer100ns_ = std::max(deviceFloor, std::min(performance_.AudioMaximum100ns(),
++            audioTargetBuffer100ns_ = std::max(AudioBufferFloor100ns(), std::min(performance_.AudioMaximum100ns(),
+                 audioTargetBuffer100ns_ + kAudioTargetBufferStep100ns));
+         }
+         // The target just moved; the byte cap the renderer enforces is derived from
+@@ -10727,6 +10742,14 @@
+     if (frame->decode_error_flags || (frame->flags & AV_FRAME_FLAG_CORRUPT))
+         audioFailures_.fetch_add(1, std::memory_order_relaxed);
+     UpdateInputAudioPeakLevels(frame);
++    if (frame->sample_rate > 0) {
++        const auto duration = av_rescale(frame->nb_samples, TicksPerSecond, frame->sample_rate);
++        audioFrameDuration100ns_ = (std::max)(audioFrameDuration100ns_,
++            (std::min)(MaxBufferedAudioBlock100ns, duration));
++        // A narrow latency profile must still leave enough PCM for a whole
++        // packet interval while the endpoint consumes its current buffer.
++        audioTargetBuffer100ns_ = (std::max)(audioTargetBuffer100ns_, AudioBufferFloor100ns());
++    }
+     if (ShouldDelayAudioUntilVideoFrame()) return;
+     auto* stream = owner->streams[streamIndex];
+     const auto pts = frame->best_effort_timestamp == AV_NOPTS_VALUE ? frame->pts : frame->best_effort_timestamp;
+diff --git a/FFF.Native/3FP/Core/PlayerSession.h b/FFF.Native/3FP/Core/PlayerSession.h
+--- a/FFF.Native/3FP/Core/PlayerSession.h
++++ b/FFF.Native/3FP/Core/PlayerSession.h
+@@ -1271,6 +1271,7 @@
+     // steps it down -- and reset to the default by DoOpen and by an audio-track
+     // change. Everything that touches it runs on the session worker thread.
+     static constexpr std::int64_t kAudioTargetBufferStep100ns = 300'000;
++    std::int64_t audioFrameDuration100ns_ = 0;
+     std::int64_t audioTargetBuffer100ns_ = performance_.AudioInitial100ns();
+ 
+     // ── Unified memory budget ledger (docs/108, contract v1) ──────────────────
+@@ -1303,6 +1304,7 @@
+     std::uint64_t audioWatermarkUnderrunBaseline_ = 0;
+     std::size_t VideoLookAheadFrames() const noexcept;
+     std::uint64_t AudioBytesPerSecond() const noexcept;
++    std::int64_t AudioBufferFloor100ns() const noexcept;
+     bool memoryBudgetAttached_ = false;
+     // Token returned by the process-wide ledger's AttachSession. Non-owner sessions
+     // get 0 and fall back to their own software-pool table instead of clearing the
+diff --git a/FFF.Native/3FP/Audio/WasapiRenderer.cpp b/FFF.Native/3FP/Audio/WasapiRenderer.cpp
+--- a/FFF.Native/3FP/Audio/WasapiRenderer.cpp
++++ b/FFF.Native/3FP/Audio/WasapiRenderer.cpp
+@@ -1664,17 +1664,17 @@
+                 continue;
+             }
+         }
+-        if (!exclusive_ && padding >= bufferFrames) {
+-            if (!shouldPause && !clientStarted) {
+-                const auto startResult = startClient();
+-                if (SUCCEEDED(startResult)) clientStarted = true;
+-                else if (IsAudioDeviceLost(startResult)) {
+-                    RequestRestart("The WASAPI output device could not start.");
+-                    break;
+-                }
+-            }
+-            continue;
+-        }
++        // A shared-mode pause keeps the endpoint's padding. Start the
++        // endpoint even if it is only partially filled and there is no new
++        // PCM to submit, so the producer can fall below its fill watermark.
++        if (!exclusive_ && !shouldPause && !clientStarted && padding > 0) {
++            const auto startResult = startClient();
++            if (IsAudioDeviceLost(startResult)) {
++                RequestRestart("The WASAPI output device could not resume.");
++                break;
++            }
++        }
++        if (!exclusive_ && padding >= bufferFrames) continue;
+         if (!exclusive_ && clientStarted && !shouldPause && padding == 0 && endOfStream_.load()) {
+             std::lock_guard queueLock(mutex_);
+             if (queuedBytes_ == 0) {

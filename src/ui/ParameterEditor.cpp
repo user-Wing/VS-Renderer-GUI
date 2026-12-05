@@ -5,6 +5,7 @@
 #include "graph/FilterGraph.h"
 
 #include <QCheckBox>
+#include <QApplication>
 #include <algorithm>
 #include <QComboBox>
 #include <QCompleter>
@@ -16,17 +17,28 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSpinBox>
 #include <QAbstractItemView>
 #include <QScreen>
 #include <QFileInfo>
 #include <QDir>
 #include <QSignalBlocker>
+#include <QScopedValueRollback>
 #include <cmath>
 #include <QTimer>
+#include <QTableWidget>
+#include <QHeaderView>
 #include <QResizeEvent>
 
 namespace vsr {
+
+namespace {
+QStringList regionShapeLabels()
+{
+    return {ParameterEditor::tr("矩形"), ParameterEditor::tr("直角三角形"), ParameterEditor::tr("圆形")};
+}
+}
 
 ParameterEditor::ParameterEditor(QWidget *parent)
     : QWidget(parent)
@@ -41,6 +53,7 @@ ParameterEditor::ParameterEditor(QWidget *parent)
     form_->setAlignment(Qt::AlignTop);
     clear();
     form_->addWidget(new QLabel(QStringLiteral("选择处理链中的节点以编辑参数。"), this), 0, 0, 1, 2);
+    form_->setRowStretch(1, 1);
 }
 
 void ParameterEditor::setNode(const FilterDefinition *definition, const FilterNode *node)
@@ -48,6 +61,7 @@ void ParameterEditor::setNode(const FilterDefinition *definition, const FilterNo
     clear();
     if (!definition || !node) {
         form_->addWidget(new QLabel(QStringLiteral("选择处理链中的节点以编辑参数。"), this), 0, 0, 1, 2);
+        form_->setRowStretch(1, 1);
         return;
     }
 
@@ -64,20 +78,21 @@ void ParameterEditor::setNode(const FilterDefinition *definition, const FilterNo
     QComboBox *outputMode = nullptr;
     QComboBox *outputScale = nullptr;
     QLineEdit *shaderPath = nullptr;
+    const bool shader = FilterCatalog::isShader(definition->id);
     dimensionAxis_=node->parameters.value("dimension_axis","width").toString();
     for (const auto &parameter : definition->parameters) {
         QWidget *editor = nullptr;
         const QVariant value = node->parameters.value(parameter.id, parameter.defaultValue);
         const QString id = parameter.id;
-        if(definition->id=="anime4k" && id=="dimension_axis")continue;
+        if(shader && id=="dimension_axis")continue;
         switch (parameter.type) {
         case ParameterType::Integer: {
             auto *spin = new QSpinBox(this);
             spin->setRange(static_cast<int>(parameter.minimum), static_cast<int>(parameter.maximum));
             spin->setSingleStep(static_cast<int>(parameter.step));
             spin->setValue(value.toInt());
-            if(definition->id=="anime4k" && id=="width")shaderWidth_=spin;
-            if(definition->id=="anime4k" && id=="height")shaderHeight_=spin;
+            if(shader && id=="width")shaderWidth_=spin;
+            if(shader && id=="height")shaderHeight_=spin;
             connect(spin, &QSpinBox::valueChanged, this, [this, id, spin](int v) {
                 if(spin==shaderWidth_ || spin==shaderHeight_){dimensionAxis_=id;emit parameterChanged("dimension_axis",id);setInputSize(inputSize_);}
                 emit parameterChanged(id, v);
@@ -98,17 +113,17 @@ void ParameterEditor::setNode(const FilterDefinition *definition, const FilterNo
         case ParameterType::Boolean: {
             auto *check = new QCheckBox(this);
             check->setChecked(value.toBool());
-            if(definition->id=="anime4k" && id=="keep_aspect")keepAspect_=check;
+            if(shader && id=="keep_aspect")keepAspect_=check;
             connect(check, &QCheckBox::toggled, this, [this, id](bool v) { emit parameterChanged(id, v); });
             editor = check;
             break;
         }
         case ParameterType::Choice: {
             auto *combo = new QComboBox(this);
-            if (definition->id == "anime4k" && id == "mode") shaderMode = combo;
-            if(definition->id=="anime4k" && id=="category")shaderCategory=combo;
-            if(definition->id=="anime4k" && id=="output_mode")outputMode=combo;
-            if(definition->id=="anime4k" && id=="scale")outputScale=combo;
+            if (shader && id == "mode") shaderMode = combo;
+            if(shader && id=="category")shaderCategory=combo;
+            if(shader && id=="output_mode")outputMode=combo;
+            if(shader && id=="scale")outputScale=combo;
             combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
             combo->setMinimumContentsLength(8);
             if(combo!=shaderMode){combo->addItems(parameter.choices);if(combo==shaderCategory){const int custom=combo->findText("自定义 GLSL");if(custom>=0)combo->setItemText(custom,"自定义 GLSL/HLSL");}}
@@ -132,7 +147,7 @@ void ParameterEditor::setNode(const FilterDefinition *definition, const FilterNo
             layout->setContentsMargins(0, 0, 0, 0);
             layout->setSpacing(4);
             auto *path = new QLineEdit(value.toString(), container);
-            if (definition->id == "anime4k" && id == "shader") shaderPath = path;
+            if (shader && id == "shader") shaderPath = path;
             auto *browse = new QPushButton(QStringLiteral("浏览…"), container);
             const bool cube = definition->id == "cube_lut";
             const auto commit = [this, id, path, cube](const QString &entered) {
@@ -232,17 +247,103 @@ void ParameterEditor::setNode(const FilterDefinition *definition, const FilterNo
         auto *nativeCheck=findChild<QCheckBox *>("parameter_hlsl");
         const auto updateNative=[shaderPath,nativeCheck]{const bool native=QFileInfo(shaderPath->text()).suffix().compare("hlsl",Qt::CaseInsensitive)==0;nativeCheck->setEnabled(!native);if(native)nativeCheck->setChecked(true);};
         connect(shaderPath,&QLineEdit::textChanged,this,[updateNative]{updateNative();});updateNative();
-        const auto updateOutput=[this,outputMode,outputScale]{const bool resolution=outputMode->currentText()=="指定分辨率";outputScale->setEnabled(!resolution);shaderWidth_->setEnabled(resolution);shaderHeight_->setEnabled(resolution);keepAspect_->setEnabled(resolution);};
-        updateOutput();connect(outputMode,&QComboBox::currentTextChanged,this,[updateOutput](const QString &){updateOutput();});
-        connect(keepAspect_,&QCheckBox::toggled,this,[this](bool enabled){if(enabled)setInputSize(inputSize_);});
+        if (outputMode) {
+            const auto updateOutput=[this,outputMode,outputScale]{const bool resolution=outputMode->currentText()=="指定分辨率";outputScale->setEnabled(!resolution);shaderWidth_->setEnabled(resolution);shaderHeight_->setEnabled(resolution);keepAspect_->setEnabled(resolution);};
+            updateOutput();connect(outputMode,&QComboBox::currentTextChanged,this,[updateOutput](const QString &){updateOutput();});
+            connect(keepAspect_,&QCheckBox::toggled,this,[this](bool enabled){if(enabled)setInputSize(inputSize_);});
+        }
     }
-    if(definition->id=="anime4k"){
+    if(shader){
         auto *hint=new QLabel(QStringLiteral("勾选预览使用HLSL加速，导出仍然使用GLSL"),this);hint->setObjectName("shaderPreviewExportHint");hint->setWordWrap(true);hint->setMinimumWidth(0);
         auto policy=QSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);policy.setHeightForWidth(true);hint->setSizePolicy(policy);form_->addWidget(hint,row++,0,1,2);
     }
+    if (FilterCatalog::supportsRegions(definition->id)) {
+        auto *controls = new QWidget(this);
+        auto *bar = new QHBoxLayout(controls);
+        bar->setContentsMargins(0, 0, 0, 0);
+        bar->setSpacing(4);
+        auto *title = new QLabel(tr("作用范围"), controls);
+        regionsEnabled_ = new QCheckBox(controls);
+        regionsEnabled_->setObjectName("filterRegionsEnabled");
+        regionsEnabled_->setAccessibleName(tr("启用作用范围"));
+        regionsEnabled_->setToolTip(regionsEnabled_->accessibleName());
+        regionsEnabled_->setChecked(node->parameters.value("regionsEnabled", !activeFilterRegions(node->parameters).isEmpty()).toBool());
+        title->setBuddy(regionsEnabled_);
+        bar->addWidget(title);
+        bar->addWidget(regionsEnabled_);
+        bar->addStretch();
+        regionShape_ = new QComboBox(controls);
+        regionShape_->setObjectName("filterRegionShape");
+        regionShape_->setAccessibleName(tr("图形"));
+        regionShape_->addItems(regionShapeLabels());
+        bar->addWidget(regionShape_);
+        auto *add = new QPushButton("+", controls);
+        auto *remove = new QPushButton("−", controls);
+        add->setObjectName("filterRegionAdd");
+        remove->setObjectName("filterRegionRemove");
+        add->setFixedWidth(28);
+        remove->setFixedWidth(28);
+        add->setToolTip(tr("添加范围"));
+        remove->setToolTip(tr("移除选中的范围"));
+        add->setAccessibleName(add->toolTip());
+        remove->setAccessibleName(remove->toolTip());
+        bar->addWidget(add);
+        bar->addWidget(remove);
+        form_->addWidget(controls, row++, 0, 1, 2);
+        regionTable_ = new QTableWidget(0, 1, this);
+        regionTable_->setObjectName("filterRegions");
+        regionTable_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+        regionTable_->horizontalHeader()->hide();
+        regionTable_->verticalHeader()->hide();
+        regionTable_->setShowGrid(false);
+        regionTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        regionTable_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        regionTable_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+        regionTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
+        regionTable_->setSelectionMode(QAbstractItemView::SingleSelection);
+        form_->addWidget(regionTable_, row++, 0, 1, 2);
+        regions_ = node->parameters.value("regions").toList();
+        buildRegionRows();
+        remove->setEnabled(regionTable_->currentRow() >= 0);
+        connect(regionTable_, &QTableWidget::currentCellChanged, remove, [remove](int current) { remove->setEnabled(current >= 0); });
+        connect(qApp, &QApplication::focusChanged, regionTable_, [table = regionTable_](QWidget *, QWidget *current) {
+            if (!current || !table->isAncestorOf(current)) return;
+            for (auto *widget = current; widget && widget != table; widget = widget->parentWidget()) {
+                const auto row = widget->property("filterRegionRow");
+                if (row.isValid()) { table->selectRow(row.toInt()); break; }
+                if (widget->isWindow()) break;
+            }
+        });
+        connect(regionsEnabled_, &QCheckBox::toggled, this, [this](bool enabled) { emit parameterChanged("regionsEnabled", enabled); });
+        connect(add, &QPushButton::clicked, this, [this] {
+            applyPreviewSelection(QRect(0, 0, qMax(1, inputSize_.width()), qMax(1, inputSize_.height())));
+        });
+        connect(remove, &QPushButton::clicked, this, [this] {
+            const int index = regionTable_->currentRow();
+            if (index < 0) return;
+            regions_.removeAt(index);
+            buildRegionRows();
+            if (!regions_.isEmpty()) regionTable_->selectRow(qMin(index, int(regions_.size()) - 1));
+            emit parameterChanged("regions", regions_);
+        });
+    }
+    if (definition->id == "crop") {
+        cropMode_ = true;
+        const auto box = node->parameters.value("cropBox").toList();
+        auto *clearBox = new QPushButton(box.isEmpty() ? tr("在原视频上框选裁切")
+            : tr("清除框选 (%1, %2)–(%3, %4)").arg(box[0].toInt()).arg(box[1].toInt()).arg(box[2].toInt()).arg(box[3].toInt()), this);
+        clearBox->setEnabled(!box.isEmpty());
+        form_->addWidget(clearBox, row++, 0, 1, 2);
+        connect(clearBox, &QPushButton::clicked, this, [this, clearBox] {
+            emit parameterChanged("cropBox", QVariantList{});
+            clearBox->setText(tr("在原视频上框选裁切"));
+            clearBox->setEnabled(false);
+        });
+    }
     QTimer::singleShot(0,this,[this]{updateTextHeights();});
-    if (definition->parameters.isEmpty())
-        form_->addWidget(new QLabel(QStringLiteral("该节点没有可调参数。"), this), row, 0, 1, 2);
+    if (definition->parameters.isEmpty() && !regionTable_)
+        form_->addWidget(new QLabel(QStringLiteral("该节点没有可调参数。"), this), row++, 0, 1, 2);
+    form_->setRowStretch(row, 1);
 }
 
 void ParameterEditor::resizeEvent(QResizeEvent *event)
@@ -263,10 +364,136 @@ void ParameterEditor::updateTextHeights()
 void ParameterEditor::clear()
 {
     shaderWidth_=shaderHeight_=nullptr;keepAspect_=nullptr;
+    regionTable_ = nullptr;
+    regionsEnabled_ = nullptr;
+    regionShape_ = nullptr;
+    regions_.clear();
+    cropMode_ = false;
+    for (int row = 0; row < form_->rowCount(); ++row) form_->setRowStretch(row, 0);
     while (auto *item = form_->takeAt(0)) {
         delete item->widget();
         delete item;
     }
+}
+
+bool ParameterEditor::applyPreviewSelection(const QRect &box)
+{
+    if (cropMode_) {
+        emit parameterChanged("cropBox", QVariantList{box.x(), box.y(), box.x() + box.width(), box.y() + box.height()});
+        return true;
+    }
+    if (!regionTable_) return false;
+    const int shape = regionShape_->currentIndex();
+    const bool circle = shape == 2;
+    regions_.append(QVariantMap{{"enabled", true}, {"shape", shape},
+        {"x1", box.x() + (circle ? box.width() / 2 : 0)}, {"y1", box.y() + (circle ? box.height() / 2 : 0)},
+        {"x2", box.x() + box.width()}, {"y2", box.y() + box.height()},
+        {"radius", qMax(1, qMin(box.width(), box.height()) / 2)}, {"corner", 0}});
+    buildRegionRows();
+    const int row = int(regions_.size()) - 1;
+    regionTable_->selectRow(row);
+    regionTable_->scrollToItem(regionTable_->item(row, 0));
+    emit parameterChanged("regions", regions_);
+    regionsEnabled_->setChecked(true);
+    return true;
+}
+
+void ParameterEditor::buildRegionRows()
+{
+    const QScopedValueRollback rebuilding(rebuildingRegionRows_, true);
+    regionTable_->setRowCount(0);
+    regionTable_->setRowCount(regions_.size());
+    const auto shapes = regionShapeLabels();
+    int height = 0;
+    for (int row = 0; row < regions_.size(); ++row) {
+        const auto region = regions_[row].toMap();
+        const auto update = [this, row](const QVariantMap &item) {
+            if (regions_[row].toMap() == item) return;
+            regions_[row] = item;
+            emit parameterChanged("regions", regions_);
+        };
+        auto *coordinates = new QWidget(regionTable_);
+        coordinates->setProperty("filterRegionRow", row);
+        auto *layout = new QGridLayout(coordinates);
+        layout->setContentsMargins(2, 2, 3, 2);
+        layout->setSpacing(4);
+        layout->setColumnStretch(2, 1);
+        const int shape = region.value("shape").toInt();
+        layout->addWidget(new QLabel(shapes.value(shape), coordinates), 0, 0);
+        const auto point = [&](const QString &name, const QString &x, const QString &y, int line) {
+            const auto display = [x, y](const QVariantMap &item) {
+                return QString("(%1,%2)").arg(item.value(x).toInt()).arg(item.value(y).toInt());
+            };
+            auto *field = new QLineEdit(display(region), coordinates);
+            field->setObjectName("filterRegionPoint_" + x);
+            field->setAccessibleName(name + " (X,Y)");
+            field->setPlaceholderText("(X,Y)");
+            field->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+            field->setMinimumWidth(56);
+            auto *label = new QLabel(name, coordinates);
+            label->setBuddy(field);
+            layout->addWidget(label, line, 1);
+            layout->addWidget(field, line, 2);
+            connect(field, &QLineEdit::editingFinished, this, [this, row, field, x, y, display, update] {
+                if (!regionTable_ || rebuildingRegionRows_) return;
+                static const QRegularExpression pattern(QStringLiteral(R"(^\s*[(（]?\s*(\d{1,7})\s*[,，]\s*(\d{1,7})\s*[)）]?\s*$)"));
+                const auto match = pattern.match(field->text());
+                auto item = regions_[row].toMap();
+                if (match.hasMatch()) {
+                    const int px = match.captured(1).toInt(), py = match.captured(2).toInt();
+                    if (px <= 1000000 && py <= 1000000) {
+                        item.insert(x, px);
+                        item.insert(y, py);
+                        update(item);
+                    }
+                }
+                field->setText(display(item));
+            });
+        };
+        point(shape == 2 ? tr("圆心") : tr("左上"), "x1", "y1", 0);
+        if (shape == 2) {
+            auto *radius = new QLineEdit(QString::number(region.value("radius").toInt()), coordinates);
+            radius->setObjectName("filterRegionRadius");
+            radius->setAccessibleName(tr("半径"));
+            radius->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+            radius->setFixedWidth(52);
+            auto *label = new QLabel(tr("半径"), coordinates);
+            label->setBuddy(radius);
+            layout->addWidget(label, 0, 3);
+            layout->addWidget(radius, 0, 4);
+            connect(radius, &QLineEdit::editingFinished, this, [this, row, radius, update] {
+                if (!regionTable_ || rebuildingRegionRows_) return;
+                auto item = regions_[row].toMap();
+                bool ok = false;
+                const int value = radius->text().toInt(&ok);
+                if (ok && value > 0 && value <= 1000000) { item.insert("radius", value); update(item); }
+                radius->setText(QString::number(item.value("radius").toInt()));
+            });
+        } else {
+            point(tr("右下"), "x2", "y2", 1);
+            if (shape == 1) {
+                auto *corner = new QComboBox(coordinates);
+                corner->setObjectName("filterRegionCorner");
+                corner->setAccessibleName(tr("直角方向"));
+                corner->addItems({tr("左上"), tr("右上"), tr("左下"), tr("右下"), tr("全部")});
+                corner->setCurrentIndex(region.value("corner").toInt());
+                connect(corner, &QComboBox::currentIndexChanged, this, [this, row, update](int value) {
+                    auto item = regions_[row].toMap();
+                    item.insert("corner", value);
+                    update(item);
+                });
+                layout->addWidget(corner, 1, 3, 1, 2);
+            }
+        }
+        coordinates->setEnabled(region.value("enabled", true).toBool());
+        regionTable_->setItem(row, 0, new QTableWidgetItem);
+        regionTable_->setCellWidget(row, 0, coordinates);
+        const int rowHeight = coordinates->sizeHint().height();
+        regionTable_->setRowHeight(row, rowHeight);
+        height += rowHeight;
+    }
+    regionTable_->setFixedHeight(qMin(height, 192));
+    regionTable_->setVisible(!regions_.isEmpty());
 }
 
 void ParameterEditor::setInputSize(QSize size)

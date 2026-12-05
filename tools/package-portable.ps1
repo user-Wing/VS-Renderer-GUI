@@ -98,6 +98,27 @@ foreach ($name in @('Anime.vpy','Realistic.vpy','Anime-0-CNN-Enhanced.vpy','Anim
 if ($Edition -eq 'Full') {
     & python (Join-Path $root 'tools/trim-full-runtime.py') --directory $payload --strip $Strip --sevenzip $SevenZip --report (Join-Path $stage 'runtime-trim.json')
     if ($LASTEXITCODE -ne 0) { throw 'Full runtime trim failed' }
+    $codecScope = Join-Path $payload 'tools/codecscope'
+    if (!((Test-Path -LiteralPath (Join-Path $codecScope 'codecscope.exe')) -and
+          (Test-Path -LiteralPath (Join-Path $codecScope 'source.zip')))) {
+        & (Join-Path $PSScriptRoot 'stage-codecscope.ps1') -OutputDirectory $codecScope -CxxCompiler (Join-Path (Split-Path $Strip -Parent) 'g++.exe')
+    }
+
+    # Installed 1.1.x updaters validate these paths before launching their own installer.
+    $legacyPaths = @{
+        'runtime/python/python.exe' = 'tools/vapoursynth/python.exe'
+        'runtime/tools/aria2-next.exe' = 'tools/aria2-next/aria2-next.exe'
+        'runtime/tools/7z.exe' = 'tools/7z/7z.exe'
+        'runtime/tools/7z.dll' = 'tools/7z/7z.dll'
+        'runtime/tools/apply-update.ps1' = 'tools/update/apply-update.ps1'
+        'languages/en_US.json' = 'config/languages/en_US.json'
+        'languages/zh_CN.json' = 'config/languages/zh_CN.json'
+    }
+    foreach ($path in $legacyPaths.Keys) {
+        $destination = Join-Path $payload $path
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
+        Copy-Item -LiteralPath (Join-Path $payload $legacyPaths[$path]) -Destination $destination -Force
+    }
 }
 @{schema=1;version=$version;platform='windows-x64';edition=$Edition} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $payload 'release.json') -Encoding UTF8
 $files = Get-ChildItem -LiteralPath $payload -Recurse -File -Force | Where-Object { $_.Name -ne 'local-resource-sha256.json' }

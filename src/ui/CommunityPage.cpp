@@ -1,5 +1,6 @@
 #include "runtime/PortableLayout.h"
 #include "ui/CommunityPage.h"
+#include "ui/AListDownloadPage.h"
 #include "ui/CommunityMarkdownEditor.h"
 #include "ui/CommunityWebView.h"
 #include "ui/PresetCommunityDialog.h"
@@ -174,6 +175,7 @@ struct CommunityPage::Impl {
 
     enum Tab { Home, Docs, Resources, Download, Tools, Forum, About, Presets };
     QWidget *tutorials = nullptr;
+    AListDownloadPage *downloads = nullptr;
     QTreeWidget *tutorialTree = nullptr;
     QTreeWidget *tutorialOutline = nullptr;
     CommunityWebView *tutorialBody = nullptr;
@@ -1027,6 +1029,7 @@ struct CommunityPage::Impl {
 
     void selectTab(int index)
     {
+        account->setVisible(index != Download);
         notice({});
         if (index == Forum) {
             screens->setCurrentWidget(forum);
@@ -1048,11 +1051,14 @@ struct CommunityPage::Impl {
             const auto choice = menu.exec(tabs->mapToGlobal(tabs->tabRect(About).bottomLeft()));
             if (!choice) tabs->setCurrentIndex(Forum);
         } else if (index == Download) {
-            openWeb(siteUrl("/download"));
-            api(siteUrl("/api/site-config"), [this](const QJsonObject &data, const QString &) {
-                if (tabs->currentIndex() != Download || screens->currentWidget() != webPanel) return;
+            if (!downloads) {
+                downloads = new AListDownloadPage(screens);
+                screens->addWidget(downloads);
+            }
+            screens->setCurrentWidget(downloads);
+            api(siteUrl("/api/site-config"), [this](const QJsonObject &data, const QString &error) {
                 const QUrl link(data.value("site").toObject().value("download_url").toString());
-                if (CommunityWebView::isEmbeddedSite(link)) openWeb(link);
+                downloads->open(CommunityWebView::isEmbeddedSite(link) ? link : QUrl(), error);
             });
         } else {
             const QStringList paths{"/", "/docs", "/resources", "/download", "/tools"};

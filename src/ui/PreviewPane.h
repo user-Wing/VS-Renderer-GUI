@@ -32,16 +32,21 @@ public:
     void setActive(bool active);
     void setSurfaceActive(bool active);
     void setTitle(const QString &title);
+    void setTitleVisible(bool visible);
+    void setHeaderBadgesVisible(bool status, bool zoom);
     void setBadge(const QString &badge);
     void setPlaceholderText(const QString &text);
     void setPixelText(const QString &text);
     void setComparisonPan(bool enabled) { comparisonPan_ = enabled; }
+    void setBoxSelection(bool enabled);
+    void clearSelection();
 
 signals:
     void viewChanged(float zoom, float panX, float panY);
     void pixelHovered(int x, int y);
     void redrawRequested();
     void activated();
+    void boxSelected(const QRect &pixelRegion);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -52,6 +57,7 @@ private:
     void positionPixel();
     void applyWheel(QWheelEvent *event, const QPointF &surfacePosition);
     void scheduleRedraw();
+    QRectF videoRect() const;
 
     QWidget *titleBar_ = nullptr;
     QLabel *titleLabel_ = nullptr;
@@ -68,9 +74,13 @@ private:
     bool dragging_ = false;
     bool comparisonPan_ = false;
     double panSensitivity() const;
-    QPointF dragStart_;
+    QPointF dragStartGlobal_;
     QPointF dragPanStart_;
     QSize videoSize_;
+    QWidget *selection_ = nullptr;
+    QPointF selectionStart_;
+    bool boxSelection_ = false;
+    bool selecting_ = false;
 };
 
 }

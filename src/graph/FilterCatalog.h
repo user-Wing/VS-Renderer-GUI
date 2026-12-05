@@ -39,6 +39,8 @@ class FilterCatalog final {
 public:
     static const QList<FilterDefinition> &all();
     static const FilterDefinition *find(const QString &id);
+    static bool isShader(const QString &id) { return id == "anime4k" || id == "anime4k_region"; }
+    static bool supportsRegions(const QString &id);
     static QStringList categories();
     static QStringList shaderCategories();
     static QString shaderCategory(const QString &path);

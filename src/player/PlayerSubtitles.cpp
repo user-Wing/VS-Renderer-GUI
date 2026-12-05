@@ -1,4 +1,5 @@
 #include "player/PlayerSubtitles.h"
+#include "player/PlayerImageTools.h"
 #include "backend/SubtitleAbi.h"
 #include <QLibrary>
 #include <QCoreApplication>
@@ -17,8 +18,8 @@ QString assColor(const QVariantMap &style,const QString &name,const QString &fal
     const int alpha=255-style.value(name+"Opacity",100).toInt()*255/100;
     return QString("&H%1%2%3%4").arg(alpha,2,16,QChar('0')).arg(color.blue(),2,16,QChar('0')).arg(color.green(),2,16,QChar('0')).arg(color.red(),2,16,QChar('0')).toUpper();
 }
-QString srtToAss(const QString &srt,const QVariantMap &style,int slot) {
-    QString font=style.value("font","Comic Sans MS").toString(); font.remove(','); font.remove('\n');
+QString srtAssHeader(const QVariantMap &style,int slot) {
+    QString font=style.value("font","Comic Sans MS").toString(); font.remove(','); font.remove('\r'); font.remove('\n');
     QString text="[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\n";
     const int alignment=slot==1?8:style.value("alignment",2).toInt();
     text+=QString("Style: Default,%1,%2,%3,&H000000FF,%4,%5,%6,%7,0,0,%8,%9,%10,0,%11,%12,%13,%14,%15,%16,%17,1\n")
@@ -26,6 +27,10 @@ QString srtToAss(const QString &srt,const QVariantMap &style,int slot) {
         .arg(style.value("bold",false).toBool()?-1:0).arg(style.value("italic",false).toBool()?-1:0).arg(style.value("scaleX",100).toInt()).arg(style.value("scaleY",100).toInt()).arg(style.value("spacing",0).toInt())
         .arg(style.value("box",false).toBool()?3:1).arg(style.value("outline",2).toDouble()).arg(style.value("shadow",2).toDouble()).arg(alignment).arg(style.value("left",40).toInt()).arg(style.value("right",40).toInt()).arg(style.value("margin",48).toInt());
     text+="\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n";
+    return text;
+}
+QString srtToAss(const QString &srt,const QVariantMap &style,int slot) {
+    auto text=srtAssHeader(style,slot);
     const QRegularExpression cues(R"((\d{1,2}:\d{2}:\d{2})[,\.](\d{3})\s*-->\s*(\d{1,2}:\d{2}:\d{2})[,\.](\d{3})[^\n]*\n(.*?)(?=\n\s*\n|\z))",QRegularExpression::DotMatchesEverythingOption);
     auto matches=cues.globalMatch(srt); while(matches.hasNext()) { const auto cue=matches.next(); QString body=cue.captured(5).trimmed(); body.replace("\\","\\\\"); body.replace("{","\\{"); body.replace("}","\\}"); body.remove('\r'); body.replace('\n',"\\N");
         body.replace("<i>","{\\i1}");body.replace("</i>","{\\i0}");body.replace("<b>","{\\b1}");body.replace("</b>","{\\b0}"); body.remove(QRegularExpression("<[^>]*>"));
@@ -34,17 +39,20 @@ QString srtToAss(const QString &srt,const QVariantMap &style,int slot) {
 }
 }
 struct PlayerSubtitles::Impl {
-    QLibrary library{QDir(QCoreApplication::applicationDirPath()).filePath("FFF.Native.dll")};
+    QLibrary library{qEnvironmentVariable("VSR_3FP_DLL",QDir(QCoreApplication::applicationDirPath()).filePath("FFF.Native.dll"))};
     using OpenAss=int(*)(const char*,const char*,int,void**); using RenderAss=int(*)(void*,int64_t,int32_t,int32_t,SubtitleBitmap*); using Copy=int(*)(void*,void*,uint32_t); using Destroy=void(*)(void*);
     using OpenBitmap=int(*)(const char*,int,void**); using ReadBitmap=int(*)(void*,SubtitleBitmap*); using SeekBitmap=int(*)(void*,int64_t);
+    using OpenSubRip=int(*)(const char*,const char*,int,const char*,void**);
+    OpenSubRip openSubRip=nullptr;
     OpenAss openAss=nullptr;RenderAss renderAss=nullptr;Copy copyAss=nullptr,copyBitmap=nullptr;Destroy destroyAss=nullptr,destroyBitmap=nullptr;OpenBitmap openBitmap=nullptr;ReadBitmap readBitmap=nullptr;SeekBitmap seekBitmap=nullptr;
-    struct Track { void *handle=nullptr; bool bitmap=false,srt=false,hasNext=false,eof=false; SubtitleBitmap frame,next; QImage image,nextImage; qint64 last=-1; }; std::array<Track,2> tracks; QSize emptyCanvas;
-    qint64 renderedTime=-1; QSize renderedCanvas,renderedVideo; bool renderedVisible=false; QImage renderedImage;
+    struct Track { void *handle=nullptr; bool bitmap=false,pgs=false,srt=false,hasNext=false,eof=false; SubtitleBitmap frame,next; QImage image,nextImage; qint64 last=-1; }; std::array<Track,2> tracks; QSize emptyCanvas;
+    qint64 renderedTime=-1; QSize renderedCanvas,renderedVideo; bool renderedVisible=false,renderedNaturalPgs=true; QImage renderedImage;
     std::array<QImage,2> renderedTracks;std::array<QRect,2> renderedAreas;
     bool initialized=false;uint32_t bitmapVersion=1;
     void initialize() { if(initialized)return;initialized=true;library.setLoadHints(QLibrary::PreventUnloadHint); library.load();
         using ApiVersion=uint32_t(*)();const auto apiVersion=reinterpret_cast<ApiVersion>(library.resolve("FFF3FP_GetApiVersion"));
         if(apiVersion && apiVersion()>=20)bitmapVersion=20;
+        openSubRip=reinterpret_cast<OpenSubRip>(library.resolve("VSR3FP_OpenSubRipSubtitle"));
         openAss=reinterpret_cast<OpenAss>(library.resolve("FFF3FP_OpenAssSubtitle"));renderAss=reinterpret_cast<RenderAss>(library.resolve("FFF3FP_RenderAssSubtitle"));copyAss=reinterpret_cast<Copy>(library.resolve("FFF3FP_CopyAssSubtitlePixels"));destroyAss=reinterpret_cast<Destroy>(library.resolve("FFF3FP_DestroyAssSubtitle"));
         openBitmap=reinterpret_cast<OpenBitmap>(library.resolve("FFF3FP_OpenBitmapSubtitle"));readBitmap=reinterpret_cast<ReadBitmap>(library.resolve("FFF3FP_ReadBitmapSubtitle"));copyBitmap=reinterpret_cast<Copy>(library.resolve("FFF3FP_CopyBitmapSubtitlePixels"));seekBitmap=reinterpret_cast<SeekBitmap>(library.resolve("FFF3FP_SeekBitmapSubtitle"));destroyBitmap=reinterpret_cast<Destroy>(library.resolve("FFF3FP_DestroyBitmapSubtitle"));
     }
@@ -63,25 +71,33 @@ void PlayerSubtitles::load(int slot,const QString &path,int stream,const QString
     if(!path.isEmpty())emit status(tr("正在加载字幕…"));
     QMetaObject::invokeMethod(worker_,[this,slot,path,stream,codec,style]{
         impl_->clear(slot); if(path.isEmpty()) return;impl_->initialize(); auto &t=impl_->tracks[slot]; QString actual=path; int index=stream; QTemporaryDir temp;
-        t.srt=codec=="subrip" || QFileInfo(path).suffix().compare("srt",Qt::CaseInsensitive)==0;
+        t.srt=codec=="subrip" || codec=="srt" || QFileInfo(path).suffix().compare("srt",Qt::CaseInsensitive)==0;
         if(t.srt && stream<0) {
             QFile input(actual); if(!input.open(QIODevice::ReadOnly)) {emit errorOccurred(tr("无法读取字幕：%1").arg(actual));return;}
             const auto ass=srtToAss(QString::fromUtf8(input.readAll()),style,slot); input.close(); actual=temp.filePath("subtitle.ass"); QFile output(actual); if(!output.open(QIODevice::WriteOnly)) return; output.write(ass.toUtf8());output.close();index=-1;
         }
-        t.bitmap=codec=="hdmv_pgs_subtitle" || codec=="dvd_subtitle" || QFileInfo(path).suffix().compare("sup",Qt::CaseInsensitive)==0;
+        t.pgs = codec == "hdmv_pgs_subtitle" || QFileInfo(path).suffix().compare("sup", Qt::CaseInsensitive) == 0;
+        t.bitmap = t.pgs || codec == "dvd_subtitle";
         const auto utf8=actual.toUtf8(); int result=-7;
         if(t.bitmap && impl_->openBitmap) result=impl_->openBitmap(utf8.constData(),index,&t.handle);
-        else if(impl_->openAss) { const auto fonts=(QFileInfo(path).absolutePath()+"\n"+QDir(QCoreApplication::applicationDirPath()).filePath("fonts")).toUtf8(); result=impl_->openAss(utf8.constData(),fonts.constData(),index,&t.handle); }
+        else if(impl_->openAss) {
+            const auto fonts=(QFileInfo(path).absolutePath()+"\n"+QDir(QCoreApplication::applicationDirPath()).filePath("fonts")).toUtf8();
+            if(t.srt && index>=0 && impl_->openSubRip) {
+                const auto header=srtAssHeader(style,slot).toUtf8();
+                result=impl_->openSubRip(utf8.constData(),fonts.constData(),index,header.constData(),&t.handle);
+            } else result=impl_->openAss(utf8.constData(),fonts.constData(),index,&t.handle);
+        }
         if(result!=0) {impl_->clear(slot);emit errorOccurred(tr("字幕加载失败：%1(%2)").arg(path).arg(result));}
         else emit status(tr("字幕已加载"));
     },Qt::QueuedConnection);
 }
-void PlayerSubtitles::render(qint64 time,const QSize &canvas,const QSize &video,bool visible) {
+void PlayerSubtitles::render(qint64 time,const QSize &canvas,const QSize &video,bool visible,bool naturalPgs) {
     if(canvas.isEmpty() || pending_.exchange(true)) return;
-    QMetaObject::invokeMethod(worker_,[this,time,canvas,video,visible]{
-        if(impl_->renderedTime==time && impl_->renderedCanvas==canvas && impl_->renderedVideo==video && impl_->renderedVisible==visible) {pending_.store(false);return;}
-        const bool geometryChanged=impl_->renderedCanvas!=canvas || impl_->renderedVideo!=video || impl_->renderedVisible!=visible || impl_->renderedImage.isNull();
+    QMetaObject::invokeMethod(worker_,[this,time,canvas,video,visible,naturalPgs]{
+        const bool geometryChanged=impl_->renderedCanvas!=canvas || impl_->renderedVideo!=video || impl_->renderedVisible!=visible || impl_->renderedNaturalPgs!=naturalPgs || impl_->renderedImage.isNull();
+        if(impl_->renderedTime==time && !geometryChanged) {pending_.store(false);return;}
         impl_->renderedTime=time;impl_->renderedCanvas=canvas;impl_->renderedVideo=video;impl_->renderedVisible=visible;
+        impl_->renderedNaturalPgs=naturalPgs;
         const bool empty=!visible || (!impl_->tracks[0].handle && !impl_->tracks[1].handle);
         if(empty && impl_->emptyCanvas==canvas) {pending_.store(false);return;}
         impl_->emptyCanvas=empty?canvas:QSize();
@@ -110,13 +126,28 @@ void PlayerSubtitles::render(qint64 time,const QSize &canvas,const QSize &video,
             const double sx=t.bitmap && t.frame.canvasWidth>0?double(fitted.width())/t.frame.canvasWidth:1;
             const double sy=t.bitmap && t.frame.canvasHeight>0?double(fitted.height())/t.frame.canvasHeight:1;
             int y=qRound(t.frame.y*sy); if(slot==1 && !t.srt) y=qMax(0,fitted.height()-y-qRound(t.image.height()*sy));
-            const QRect area(origin.x()+qRound(t.frame.x*sx),origin.y()+y,qRound(t.image.width()*sx),qRound(t.image.height()*sy));
+            QRect area(origin.x()+qRound(t.frame.x*sx),origin.y()+y,qRound(t.image.width()*sx),qRound(t.image.height()*sy));
+            if (t.pgs && naturalPgs && slot == 0) {
+                // Round transformed edges together so adjacent PGS objects share pixel boundaries.
+                area.setWidth(qRound((t.frame.x + t.image.width()) * sx) - qRound(t.frame.x * sx));
+                area.setHeight(qRound((t.frame.y + t.image.height()) * sy) - qRound(t.frame.y * sy));
+            }
             tracks[slot]=t.image;areas[slot]=area;bounds|=area.adjusted(-1,-1,1,1).intersected(QRect(QPoint(),canvas));
         }
         if(!geometryChanged && tracks==impl_->renderedTracks && areas==impl_->renderedAreas){pending_.store(false);return;}
         impl_->renderedTracks=tracks;impl_->renderedAreas=areas;
         QImage image(canvas,QImage::Format_ARGB32_Premultiplied);image.fill(Qt::transparent);QPainter painter(&image);
-        for(int slot=0;slot<2;++slot)if(!tracks[slot].isNull())painter.drawImage(areas[slot],tracks[slot]);
+        for (int slot = 0; slot < 2; ++slot) {
+            if (tracks[slot].isNull() || areas[slot].isEmpty()) continue;
+            if (naturalPgs && impl_->tracks[slot].pgs) {
+                painter.save();
+                painter.setClipRect(QRect(origin, fitted));
+                const auto scaled = PlayerImageTools::resample(tracks[slot], areas[slot].size(), "lanczos3");
+                if (scaled.isNull()) painter.drawImage(areas[slot], tracks[slot]);
+                else painter.drawImage(areas[slot].topLeft(), scaled);
+                painter.restore();
+            } else painter.drawImage(areas[slot], tracks[slot]);
+        }
         painter.end();
         if(image==impl_->renderedImage){pending_.store(false);return;}
         image.setText("vsrSubtitleRect",QString("%1,%2,%3,%4").arg(bounds.x()).arg(bounds.y()).arg(bounds.width()).arg(bounds.height()));

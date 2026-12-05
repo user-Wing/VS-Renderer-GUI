@@ -6,6 +6,7 @@
 #include <QLabel>
 #include <QMouseEvent>
 #include <QResizeEvent>
+#include <QRegion>
 #include <QShowEvent>
 #include <QStackedLayout>
 #include <QTimer>
@@ -129,7 +130,9 @@ PreviewPane::PreviewPane(const QString &title, const QString &badge, QWidget *pa
     titleLayout->addWidget(zoomBadge_);
 
     auto *stage = new QWidget(this);
-    stage->setStyleSheet(QStringLiteral("background:#101010;"));
+    stage->setObjectName(QStringLiteral("previewStage"));
+    stage->setAttribute(Qt::WA_StyledBackground);
+    stage->setStyleSheet(QStringLiteral("QWidget#previewStage { background:#101010; }"));
     stack_ = new QStackedLayout(stage);
     stack_->setContentsMargins(0, 0, 0, 0);
     stack_->setStackingMode(QStackedLayout::StackOne);
@@ -173,6 +176,31 @@ double PreviewPane::panSensitivity() const
 }
 void PreviewPane::setChromeVisible(bool visible) { titleBar_->setVisible(visible); }
 void PreviewPane::setVideoSize(const QSize &size) { videoSize_ = size; }
+void PreviewPane::clearSelection()
+{
+    selecting_ = false;
+    if (selection_ && selection_->isVisible()) {
+        selection_->hide();
+        scheduleRedraw();
+    }
+}
+
+void PreviewPane::setBoxSelection(bool enabled)
+{
+    boxSelection_ = enabled;
+    dragging_ = false;
+    clearSelection();
+    surface_->setCursor(enabled || zoom_ <= 1 ? Qt::CrossCursor : Qt::OpenHandCursor);
+}
+
+QRectF PreviewPane::videoRect() const
+{
+    const QSizeF fitted = QSizeF(videoSize_).scaled(QSizeF(surface_->size()), Qt::KeepAspectRatio) * zoom_;
+    const double x = fitted.width() - surface_->width();
+    const double y = fitted.height() - surface_->height();
+    return QRectF(-x * .5 + qMax(0.0, x) * panX_ * .5,
+                  -y * .5 + qMax(0.0, y) * panY_ * .5, fitted.width(), fitted.height());
+}
 void PreviewPane::setImage(const QImage &image) {
     auto *surface=static_cast<NativeVideoSurface *>(surface_);surface->image=image;
     surface->display=imageForSdrDisplay(image);surface->buildLevels();
@@ -206,7 +234,7 @@ void PreviewPane::adoptView(float zoom, float panX, float panY)
     panX_ = panX;
     panY_ = panY;
     zoomBadge_->setText(QStringLiteral("%1%").arg(double(zoom_) * 100, 0, 'f', 0));
-    surface_->setCursor(zoom_ > 1.0f ? Qt::OpenHandCursor : Qt::CrossCursor);
+    surface_->setCursor(!boxSelection_ && zoom_ > 1.0f ? Qt::OpenHandCursor : Qt::CrossCursor);
     auto *surface=static_cast<NativeVideoSurface *>(surface_);
     surface->zoom=zoom_;surface->panX=panX_;surface->panY=panY_;
     if(!surface->image.isNull())surface->update();
@@ -224,6 +252,12 @@ void PreviewPane::setSurfaceActive(bool active)
 }
 
 void PreviewPane::setTitle(const QString &title) { titleLabel_->setText(title); }
+void PreviewPane::setTitleVisible(bool visible) { titleLabel_->setVisible(visible); }
+void PreviewPane::setHeaderBadgesVisible(bool status, bool zoom)
+{
+    badge_->setVisible(status);
+    zoomBadge_->setVisible(zoom);
+}
 void PreviewPane::setBadge(const QString &badge) { badge_->setText(badge); }
 void PreviewPane::setPlaceholderText(const QString &text) { placeholder_->setText(text); }
 
@@ -256,20 +290,35 @@ bool PreviewPane::eventFilter(QObject *watched, QEvent *event)
         return true;
     }
     if (event->type() == QEvent::Resize) {
+        clearSelection();
         scheduleRedraw();
         return QWidget::eventFilter(watched, event);
     }
     if (event->type() == QEvent::MouseMove) {
         const auto *mouse = static_cast<QMouseEvent *>(event);
+        if (selecting_) {
+            const auto box = QRectF(selectionStart_, mouse->position()).normalized()
+                .intersected(videoRect()).intersected(surface_->rect()).toAlignedRect();
+            if (box.width() < 3 || box.height() < 3) {
+                selection_->hide();
+                return true;
+            }
+            selection_->setGeometry(box);
+            const auto edge = selection_->rect();
+            selection_->setMask(QRegion(edge).subtracted(QRegion(edge.adjusted(2, 2, -2, -2))));
+            selection_->show();
+            selection_->raise();
+            return true;
+        }
         if (dragging_) {
-            const QPointF delta = mouse->position() - dragStart_;
+            const QPointF delta = mouse->globalPosition() - dragStartGlobal_;
             QSizeF fitted = surface_->size();
             if (!videoSize_.isEmpty()) fitted = QSizeF(videoSize_.scaled(surface_->size(), Qt::KeepAspectRatio));
-            const double overflowX = std::max(1.0, fitted.width() * zoom_ - surface_->width());
-            const double overflowY = std::max(1.0, fitted.height() * zoom_ - surface_->height());
+            const double overflowX = fitted.width() * zoom_ - surface_->width();
+            const double overflowY = fitted.height() * zoom_ - surface_->height();
             const double travel = 2.0 * panSensitivity();
-            const float dx = static_cast<float>(delta.x() * travel / overflowX);
-            const float dy = static_cast<float>(delta.y() * travel / overflowY);
+            const float dx = overflowX > 0.0 ? static_cast<float>(delta.x() * travel / std::max(1.0, overflowX)) : 0.0f;
+            const float dy = overflowY > 0.0 ? static_cast<float>(delta.y() * travel / std::max(1.0, overflowY)) : 0.0f;
             panX_ = std::clamp(static_cast<float>(dragPanStart_.x()) + dx, -1.0f, 1.0f);
             panY_ = std::clamp(static_cast<float>(dragPanStart_.y()) + dy, -1.0f, 1.0f);
             emit viewChanged(zoom_, panX_, panY_);
@@ -280,15 +329,42 @@ bool PreviewPane::eventFilter(QObject *watched, QEvent *event)
     } else if (event->type() == QEvent::MouseButtonPress) {
         const auto *mouse = static_cast<QMouseEvent *>(event);
         emit activated();
+        if (boxSelection_ && mouse->button() == Qt::LeftButton) {
+            clearSelection();
+            if (videoSize_.isEmpty() || !videoRect().contains(mouse->position())) return true;
+            if (!selection_) {
+                selection_ = new QWidget(surface_);
+                selection_->setObjectName(QStringLiteral("previewSelectionBorder"));
+                selection_->setAttribute(Qt::WA_NativeWindow);
+                selection_->setAttribute(Qt::WA_TransparentForMouseEvents);
+                selection_->setAttribute(Qt::WA_StyledBackground);
+                selection_->setStyleSheet(QStringLiteral("QWidget#previewSelectionBorder { background:#68b8ff; border:0; }"));
+            }
+            selecting_ = true;
+            selectionStart_ = mouse->position();
+            return true;
+        }
         if (mouse->button() == Qt::LeftButton && zoom_ > 1.0f) {
             dragging_ = true;
-            dragStart_ = mouse->position();
+            dragStartGlobal_ = mouse->globalPosition();
             dragPanStart_ = QPointF(panX_, panY_);
             surface_->setCursor(Qt::ClosedHandCursor);
             return true;
         }
     } else if (event->type() == QEvent::MouseButtonRelease) {
         const auto *mouse = static_cast<QMouseEvent *>(event);
+        if (mouse->button() == Qt::LeftButton && selecting_) {
+            const auto bounds = videoRect();
+            const auto visible = QRectF(selectionStart_, mouse->position()).normalized()
+                .intersected(bounds).intersected(surface_->rect());
+            clearSelection();
+            if (visible.isEmpty()) return true;
+            const double sx = videoSize_.width() / bounds.width(), sy = videoSize_.height() / bounds.height();
+            const auto box = QRectF((visible.x()-bounds.x()) * sx, (visible.y()-bounds.y()) * sy,
+                visible.width() * sx, visible.height() * sy).toAlignedRect().intersected(QRect(QPoint(), videoSize_));
+            if (!box.isEmpty()) emit boxSelected(box);
+            return true;
+        }
         if (mouse->button() == Qt::LeftButton && dragging_) {
             dragging_ = false;
             surface_->setCursor(zoom_ > 1.0f ? Qt::OpenHandCursor : Qt::CrossCursor);

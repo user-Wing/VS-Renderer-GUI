@@ -44,6 +44,34 @@ private slots:
         FilterGraph graph;const auto index=graph.add("anime4k");graph.at(index)->parameters["mode"]="OpenNGU-AA-Medium-BestMatch-2x-SDR.glsl";
         const auto script=VpyScriptBuilder::build("input.mkv",SourceFilter::Ffms2,graph);QVERIFY(script.errors.isEmpty());QVERIFY(script.script.contains("OpenNGU-AA-Medium-BestMatch-2x-SDR.glsl"));QVERIFY(!script.script.contains("OpenNGU-AA-Medium-BestMatch-2x-SDR.hlsl"));
     }
+    void regionalShaderResizesBeforeMergingAndKeepsLegacyRegions()
+    {
+        FilterGraph graph;
+        const int shader = graph.add("anime4k_region");
+        const QVariantMap rectangle{{"shape", 0}, {"x1", 10}, {"y1", 12}, {"x2", 60}, {"y2", 38}};
+        QVERIFY(graph.setParameter(shader, "regions", QVariantList{rectangle}));
+        const auto build = [&](const QString &file) { return VpyScriptBuilder::build(file, SourceFilter::Ffms2, graph); };
+        auto result = build("input.mkv");
+        QVERIFY(result.errors.isEmpty());
+        QVERIFY(result.script.contains("clip.width * 2"));
+        QVERIFY(result.script.contains("width=_vsr_shader_input.width, height=_vsr_shader_input.height"));
+        QVERIFY(result.script.contains("clip = _vsr_regions(clip, _vsr_local_1, [(0, 10, 12, 60, 38, 0, 0)])"));
+        QCOMPARE(hlslPreviewPlan(graph).regions.size(), 1);
+        QCOMPARE(hlslOutputSize(hlslPreviewPlan(graph).parameters, QSize(80, 48)), QSize(160, 96));
+        QCOMPARE(hlslCompositedSize(hlslPreviewPlan(graph).parameters, QSize(80, 48)), QSize(80, 48));
+        const auto filter = qEnvironmentVariable("VSR_TEST_REGION_SHADER");
+        if (!filter.isEmpty()) {
+            QVERIFY(graph.setParameter(shader, "shader", filter));
+            result = build(qEnvironmentVariable("VSR_TEST_REGION_MEDIA"));
+            QVERIFY(result.errors.isEmpty());
+            QFile file(qEnvironmentVariable("VSR_TEST_REGION_OUTPUT"));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QVERIFY(file.write(result.script.toUtf8()) > 0);
+        }
+        QVERIFY(graph.setParameter(shader, "regionsEnabled", false));
+        QVERIFY(!build("input.mkv").script.contains("clip = _vsr_regions("));
+        QVERIFY(hlslPreviewPlan(graph).shaderPath.isEmpty());
+    }
     void exactFrameGroupsAndUnknownNodes(){
         QList<FilterTimeGroup> groups{{"A",0,{},QString(),0},{"B",0,{},QString(),12},{"C",1,{},QString(),25}};
         const auto meta=PresetStore::metadata(groups,SourceFilter::Ffms2,"source.mkv",{});QCOMPARE(meta.value("schema").toInt(),3);const auto restored=PresetStore::timeGroups(meta);QCOMPARE(restored[1].startFrame,qint64(12));QCOMPARE(restored[2].startFrame,qint64(25));
@@ -68,6 +96,7 @@ private slots:
         FilterGraph graph;graph.add("crop");const int shader=graph.add("anime4k");graph.setParameter(shader,"mode","anime4k-a-fast.glsl");
         auto plan=hlslPreviewPlan(graph);QVERIFY(!plan.shaderPath.isEmpty());QCOMPARE(plan.graph.nodes().size(),1);QCOMPARE(plan.graph.nodes().first().definitionId,QString("crop"));
         QCOMPARE(hlslOutputSize(plan.parameters,QSize(1920,1080)),QSize(3840,2160));
+        QCOMPARE(hlslCompositedSize(plan.parameters, QSize(1920, 1080)), QSize(3840, 2160));
         graph.setParameter(shader,"output_mode","指定分辨率");graph.setParameter(shader,"dimension_axis","height");graph.setParameter(shader,"height",720);
         plan=hlslPreviewPlan(graph);QCOMPARE(hlslOutputSize(plan.parameters,QSize(1920,1080)),QSize(1280,720));
         graph.setParameter(shader,"keep_aspect",false);graph.setParameter(shader,"width",1000);plan=hlslPreviewPlan(graph);QVERIFY(!hlslAspectCompatible(plan.parameters,QSize(1920,1080),hlslOutputSize(plan.parameters,QSize(1920,1080))));

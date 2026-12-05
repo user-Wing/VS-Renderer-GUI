@@ -167,6 +167,12 @@ bool compile(Pass &pass,const QByteArray &source,bool native,QString &error) {
     code->Release();return valid;
 }
 void put(QDataStream &stream,const QByteArray &text){stream<<quint32(text.size());stream.writeRawData(text.constData(),text.size());}
+void putPass(QDataStream &stream, const Pass &pass) {
+    for (const auto &text : {pass.hook, pass.save, pass.width, pass.height, pass.when}) put(stream, text.toUtf8());
+    stream << quint32(pass.bindings.size());
+    for (const auto &binding : pass.bindings) put(stream, binding.toUtf8());
+    put(stream, pass.bytecode);
+}
 bool validCache(const QByteArray &bytes) {
     if(bytes.size()<12 || bytes.size()>64*1024*1024 || !bytes.startsWith("VSRHLSL1"))return false;
     qsizetype at=8;
@@ -176,6 +182,112 @@ bool validCache(const QByteArray &bytes) {
     for(quint32 i=0;i<passes;++i){for(int f=0;f<5;++f)if(!field(false))return false;quint32 bindings=0;if(!integer(bindings) || bindings>D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT)return false;for(quint32 b=0;b<bindings;++b)if(!field(false))return false;if(!field(true))return false;}
     return at==bytes.size();
 }
+}
+
+ShaderPackageResult ShaderPackage::maskRegions(const ShaderPackageResult &base, const QVariantList &regions, const QString &cacheDirectory)
+{
+    if (base.packagePath.isEmpty() || regions.isEmpty()) return base;
+    const auto bytes = read(base.packagePath);
+    if (!validCache(bytes)) return {{}, "Invalid base shader package."};
+    QDataStream original(bytes.mid(8, 4));
+    original.setByteOrder(QDataStream::LittleEndian);
+    quint32 count = 0;
+    original >> count;
+    if (count + 2 > 128) return {{}, "Too many shader passes for spatial selection."};
+
+    QStringList masks;
+    for (const auto &entry : regions) {
+        const auto region = entry.toMap();
+        const int x = region.value("x1").toInt(), y = region.value("y1").toInt();
+        const int right = region.value("x2").toInt(), bottom = region.value("y2").toInt();
+        const int shape = region.value("shape").toInt(), corner = region.value("corner").toInt();
+        if (shape == 2) {
+            masks << QString("circle(pixel, float2(%1,%2), %3.0)").arg(x).arg(y).arg(region.value("radius").toInt());
+        } else if (x < right && y < bottom) {
+            masks << QString("box(pixel, int2(%1,%2), int2(%3,%4), %5)")
+                         .arg(x).arg(y).arg(right).arg(bottom).arg(shape == 1 ? corner : 4);
+        }
+    }
+    // Keep a reference-sized copy across any combination of MAIN, LUMA and PREKERNEL hooks.
+    QString originalName = "_vsrRegionOriginal";
+    while (bytes.contains(originalName.toUtf8())) originalName += '_';
+    Pass copy;
+    copy.save = originalName;
+    copy.bindings = {"HOOKED"};
+    QString error;
+    if (!compile(copy, R"HLSL(
+Texture2D<float4> frame : register(t0);
+float4 main(float4 position : SV_Position) : SV_Target { return frame.Load(int3(int2(position.xy), 0)); }
+)HLSL", true, error)) return {{}, error};
+
+    Pass composite;
+    composite.hook = composite.save = "PREKERNEL";
+    composite.width = "NATIVE.w";
+    composite.height = "NATIVE.h";
+    composite.bindings = {originalName, "HOOKED"};
+    const auto source = QStringLiteral(R"HLSL(
+Texture2D<float4> original : register(t0);
+Texture2D<float4> filtered : register(t1);
+SamplerState linearSampler : register(s0);
+cbuffer Sizes : register(b0) { float4 sourceSize; float4 outputSize; };
+
+bool circle(int2 pixel, float2 center, float radius) {
+    float2 offset = float2(pixel) - center;
+    return dot(offset, offset) <= radius * radius;
+}
+bool box(int2 pixel, int2 start, int2 end, int corner) {
+    if (any(pixel < start) || any(pixel >= end)) return false;
+    if (corner == 4) return true;
+    int distance = corner < 2 ? end.y - pixel.y : pixel.y - start.y + 1;
+    int span = int(ceil(float(end.x - start.x) * distance / (end.y - start.y)));
+    return (corner & 1) ? pixel.x >= end.x - span : pixel.x < start.x + span;
+}
+float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
+    int2 pixel = int2(position.xy);
+    if (!(%1)) return original.Load(int3(pixel, 0));
+    float2 ratio = sourceSize.xy / outputSize.xy;
+    if (all(ratio >= 1) && all(ratio <= 4)) {
+        float2 first = float2(pixel) * ratio;
+        float2 last = min(first + ratio, sourceSize.xy);
+        float4 sum = 0;
+        for (int y = int(first.y); y < int(ceil(last.y)); ++y)
+            for (int x = int(first.x); x < int(ceil(last.x)); ++x) {
+                float2 samplePosition = float2(x, y);
+                float2 weight = min(last, samplePosition + 1) - max(first, samplePosition);
+                sum += filtered.Load(int3(x, y, 0)) * weight.x * weight.y;
+            }
+        return sum / ((last.x - first.x) * (last.y - first.y));
+    }
+    int2 samples = clamp(int2(ceil(ratio)), int2(1,1), int2(4,4));
+    float4 sum = 0;
+    for (int y = 0; y < samples.y; ++y)
+        for (int x = 0; x < samples.x; ++x) {
+            float2 offset = (float2(x, y) + 0.5) / samples - 0.5;
+            sum += filtered.SampleLevel(linearSampler, uv + offset * outputSize.zw, 0);
+        }
+    return sum / (samples.x * samples.y);
+}
+)HLSL").arg(masks.isEmpty() ? QStringLiteral("false") : masks.join(" || "));
+    if (!compile(composite, source.toUtf8(), true, error)) return {{}, error};
+
+    QByteArray combined;
+    QDataStream stream(&combined, QIODevice::WriteOnly);
+    stream.setByteOrder(QDataStream::LittleEndian);
+    stream.writeRawData("VSRHLSL1", 8);
+    stream << quint32(count + 2);
+    putPass(stream, copy);
+    stream.writeRawData(bytes.constData() + 12, bytes.size() - 12);
+    putPass(stream, composite);
+    if (!validCache(combined)) return {{}, "Invalid spatial shader package."};
+    const auto directory = cacheDirectory.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/hlsl" : cacheDirectory;
+    if (!QDir().mkpath(directory)) return {{}, "Cannot create shader cache."};
+    const auto name = QString::fromLatin1(QCryptographicHash::hash(combined, QCryptographicHash::Sha256).toHex()) + "-regions.vsrhlsl";
+    const auto path = QDir(directory).filePath(name);
+    if (read(path) == combined) return {path, {}};
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(combined) != combined.size() || !file.commit())
+        return {{}, "Cannot write spatial shader package."};
+    return {path, {}};
 }
 
 ShaderPackageResult ShaderPackage::enhance(const ShaderPackageResult &base,const QList<QVariantMap> &stages,const QString &cacheDirectory) {
@@ -204,7 +316,7 @@ float4 main(float4 position:SV_Position):SV_Target {
             mode=="enhance_detail"?"wide=0;const float w[5]={1,4,6,4,1};[unroll] for(int y=-2;y<=2;++y) [unroll] for(int x=-2;x<=2;++x) wide+=image.Load(int3(clamp(p+int2(x,y),int2(0,0),last),0)).r*w[x+2]*w[y+2]/256.0;":"",
             mode=="sharpen_edges"?QString("abs(center-blur)>%1 ? center+(center-blur)*%2 : center").arg(threshold*256/65535,0,'g',17).arg(strength,0,'g',17):QString("center+(center-blur%1)*%2").arg(mode=="enhance_detail"?"+(blur-wide)*0.5":"").arg(strength,0,'g',17));
         QString error;if(!compile(pass,source.toUtf8(),true,error))return {{},error};
-        for(const auto &text:QStringList{pass.hook,pass.save,pass.width,pass.height,pass.when})put(stream,text.toUtf8());stream<<quint32(pass.bindings.size());for(const auto &binding:pass.bindings)put(stream,binding.toUtf8());put(stream,pass.bytecode);
+        putPass(stream, pass);
     }
     QDataStream original(bytes.mid(8,4));original.setByteOrder(QDataStream::LittleEndian);quint32 count=0;original>>count;
     if(count+stages.size()>128)return {{},"Too many combined shader passes."};

@@ -13,6 +13,8 @@ struct FilterNode {
     QVariantMap parameters;
 };
 
+QVariantList activeFilterRegions(const QVariantMap &parameters);
+
 class FilterGraph final {
 public:
     const QList<FilterNode> &nodes() const;

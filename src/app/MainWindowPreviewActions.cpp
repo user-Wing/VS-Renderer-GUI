@@ -13,6 +13,7 @@
 #include <QApplication>
 #include <QBuffer>
 #include <QClipboard>
+#include <QColorDialog>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
@@ -144,7 +145,8 @@ bool MainWindow::handleRendererShortcut(QKeyEvent *key, bool execute)
                 toggle->trigger();
         } else if (action == "add") addRoute();
         else if (action == "remove") confirmRemoveRoute();
-        else if (action == "visibility") setRouteVisibility(!routes_[routeIndex_].visible);
+        else if (action == "visibility") setRouteVisibility(differenceSelection_ >= 0
+            ? !differenceRoutes_[differenceSelection_].visible : !routes_[routeIndex_].visible);
         else if (action == "export") exportCurrentResult();
         else if (action == "presets") showPresets();
         else if (action == "play") togglePlayback();
@@ -325,14 +327,37 @@ void MainWindow::addFilterAtPlayhead(const QString &id)
 
 void MainWindow::connectPreviewContextMenu(PreviewPane *pane)
 {
+    if (pane->contextMenuPolicy() == Qt::CustomContextMenu) return;
     pane->setContextMenuPolicy(Qt::CustomContextMenu);
+    if (pane != sourcePane_ && pane != processedPane_)
+        connect(pane, &PreviewPane::viewChanged, this, [this, pane](float zoom, float x, float y) {
+            syncPreviewView(pane, zoom, x, y);
+        });
     connect(pane, &QWidget::customContextMenuRequested, this,
         [this, pane](const QPoint &position) { showPreviewContextMenu(pane, position); });
 }
 
 void MainWindow::showPreviewContextMenu(PreviewPane *pane, const QPoint &position)
 {
-    if (compareView_->mode() != CompareMode::SideBySide) return;
+    for (int i = 0; i < int(differenceRoutes_.size()); ++i) {
+        if (compareView_->processedPane(routes_.size() + i) != pane) continue;
+        auto *menu = new PlayerMenu(this);
+        menu->setObjectName("rendererPreviewMenu");
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        menu->addAction(tr("复制当前差异画面"), this, [this, i] { copyPreviewFrame(routes_.size() + i); })
+            ->setEnabled(differenceRoutes_[i].preview->hasFrame());
+        menu->addAction(tr("设置差异路背景颜色…"), this, [this, i] {
+            if (i >= int(differenceRoutes_.size())) return;
+            const auto color = QColorDialog::getColor(differenceRoutes_[i].background, this, tr("差异路背景颜色"));
+            if (color.isValid() && i < int(differenceRoutes_.size())) {
+                differenceRoutes_[i].background = color;
+                loadDifferenceRoute(i);
+            }
+        });
+        menu->addAction(tr("关闭此差异路"), this, [this, i] { removeDifferenceRoute(i); });
+        menu->popup(pane->mapToGlobal(position));
+        return;
+    }
     int route = -1;
     if (pane != sourcePane_) {
         for (int i = 0; i < routes_.size(); ++i)
@@ -343,6 +368,9 @@ void MainWindow::showPreviewContextMenu(PreviewPane *pane, const QPoint &positio
     menu->setObjectName("rendererPreviewMenu");
     menu->setAttribute(Qt::WA_DeleteOnClose);
     const bool hasSource = !sourcePath_->text().isEmpty();
+    if (route >= 0)
+        menu->addAction(tr("展示原视频和处理后的差异像素"), this, [this, route] { createDifferenceRoutes(route); })
+            ->setEnabled(hasSource);
     menu->addAction(route < 0 ? QStringLiteral("用 VSP 播放源视频") : QStringLiteral("用 VSP 播放该路处理结果"),
         this, [this, route] { openPreviewInPlayer(route); })->setEnabled(hasSource);
     const bool hasFrame = route < 0 ? sourcePlayer_->snapshot().presentedVideoFrames > 0 :
@@ -402,8 +430,10 @@ void MainWindow::copyPreviewFrame(int route)
         const auto snap = processedPlayer_->snapshot();
         const QSize decoded(snap.videoWidth, snap.videoHeight);
         image = processedPlayer_->captureFullFrame(hlslPreviewPackage_.isEmpty() ? QSize()
-            : hlslOutputSize(hlslPreviewParameters_, decoded));
-    } else if (route > 0) {
+            : hlslCompositedSize(hlslPreviewParameters_, decoded));
+    } else if (route >= routes_.size() && route - routes_.size() < int(differenceRoutes_.size())) {
+        image = differenceRoutes_[route - routes_.size()].preview->captureFrame();
+    } else if (route > 0 && route < routes_.size()) {
         image = additionalRoutes_.at(route - 1)->captureFrame();
     }
     if (image.isNull()) { setStatus(QStringLiteral("当前没有可复制的整帧。"), true); return; }

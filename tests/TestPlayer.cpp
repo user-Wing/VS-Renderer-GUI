@@ -137,6 +137,8 @@ private slots:
     void exactSeekTargets(){checkExactSeekTargets();}
     void pausedTransport_data(){QTest::addColumn<int>("mode");QTest::newRow("SW")<<1;QTest::newRow("HW")<<2;}
     void pausedTransport(){checkPausedTransport();}
+    void rapidPauseResume_data(){pausedTransport_data();}
+    void rapidPauseResume(){checkRapidPauseResume();}
     void trackPopupKeyboardAndTransportBounds(){checkTrackPopupKeyboardAndTransportBounds();}
     void decoderTogglePreservesPausedPositionAndAudio() {
         QTemporaryDir directory;
@@ -2144,6 +2146,99 @@ if(qEnvironmentVariableIntValue("VSR_PERF_INPUT_DIVISOR")==2 || gpuThreads>0){QV
             QVERIFY2(ink,"First render after seek must contain the active subtitle");qInfo()<<"subtitle seek"<<second<<"ms"<<elapsed.elapsed();
         }
     }
+    void subtitleStyleDefaultsAndOverrides() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto previous=qgetenv("VSR_PLAYER_CONFIG");
+        qputenv("VSR_PLAYER_CONFIG",directory.filePath("player.ini").toUtf8());
+        const auto restore=qScopeGuard([&]{if(previous.isNull())qunsetenv("VSR_PLAYER_CONFIG");else qputenv("VSR_PLAYER_CONFIG",previous);});
+        const auto openStyle=[](PlayerWindow &player,bool global,int expected,int replacement=-1,bool reset=false) {
+            bool checked=false;
+            QTimer::singleShot(0,&player,[&]{
+                auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                auto close=qScopeGuard([dialog]{dialog->reject();});
+                auto *size=dialog->findChild<QSpinBox *>("playerSrtStyle-size");
+                QVERIFY(size);
+                QCOMPARE(size->value(),expected);
+                if(replacement>=0)size->setValue(replacement);
+                if(reset) {
+                    auto *buttons=dialog->findChild<QDialogButtonBox *>();
+                    QVERIFY(buttons);
+                    for(auto *button:buttons->buttons()) {
+                        if(buttons->buttonRole(button)!=QDialogButtonBox::ResetRole)continue;
+                        checked=true;
+                        close.dismiss();
+                        button->click();
+                        return;
+                    }
+                    QFAIL("The video override must be removable.");
+                }
+                checked=true;
+                close.dismiss();
+                dialog->accept();
+            });
+            player.showSubtitleStyle(global);
+            QVERIFY(checked);
+        };
+        const auto first=directory.filePath("first.mkv"),second=directory.filePath("second.mkv");
+        {
+            PlayerWindow player;
+            player.source_=first;
+            openStyle(player,false,36);
+            openStyle(player,true,36,50);
+            openStyle(player,false,50,72);
+            player.source_=second;
+            openStyle(player,false,50);
+        }
+        {
+            PlayerWindow player;
+            openStyle(player,true,50,58);
+            player.source_=second;
+            openStyle(player,false,58);
+            player.source_=first;
+            openStyle(player,false,72,-1,true);
+            openStyle(player,false,58);
+        }
+    }
+    void interfaceFontScale() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto previous=qgetenv("VSR_PLAYER_CONFIG");
+        qputenv("VSR_PLAYER_CONFIG",directory.filePath("player.ini").toUtf8());
+        const auto restore=qScopeGuard([&]{if(previous.isNull())qunsetenv("VSR_PLAYER_CONFIG");else qputenv("VSR_PLAYER_CONFIG",previous);});
+        int normal=0;
+        {
+            PlayerWindow player;
+            player.show();
+            normal=player.time_->fontMetrics().height();
+            QTimer::singleShot(0,&player,[&]{
+                auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                const auto close=qScopeGuard([dialog]{dialog->reject();});
+                auto *categories=dialog->findChild<QListWidget *>();
+                auto *stack=dialog->findChild<QStackedWidget *>();
+                auto *scale=dialog->findChild<QSpinBox *>("playerFontScale");
+                auto *apply=dialog->findChild<QPushButton *>("playerApplySettings");
+                QVERIFY(categories && stack && scale && apply);
+                categories->setCurrentRow(1);
+                QVERIFY(stack->currentWidget()->isAncestorOf(scale));
+                QCOMPARE(scale->value(),100);
+                scale->setValue(80);
+                apply->click();
+                QVERIFY(player.time_->fontMetrics().height()<normal);
+                scale->setValue(150);
+                apply->click();
+                QVERIFY(player.time_->fontMetrics().height()>normal);
+                QVERIFY(player.controls_->width()<=player.centralWidget()->width());
+            });
+            player.showSettings();
+            QCOMPARE(player.settings_->value("theme/fontScale").toInt(),150);
+        }
+        PlayerWindow reopened;
+        QCOMPARE(reopened.settings_->value("theme/fontScale").toInt(),150);
+        QVERIFY(reopened.time_->fontMetrics().height()>normal);
+    }
     void subtitleOverlay() {
         QTemporaryDir dir;const auto path=dir.filePath("caption.srt");QFile srt(path);QVERIFY(srt.open(QIODevice::WriteOnly));srt.write("1\n00:00:00,000 --> 00:00:05,000\nSubtitle test\n\n");srt.close();
         PlayerSubtitles subtitles;QSignalSpy spy(&subtitles,&PlayerSubtitles::imageReady);QSignalSpy errors(&subtitles,&PlayerSubtitles::errorOccurred);
@@ -2187,6 +2282,19 @@ if(qEnvironmentVariableIntValue("VSR_PERF_INPUT_DIVISOR")==2 || gpuThreads>0){QV
         QTRY_VERIFY_WITH_TIMEOUT(visible(20000000),5000);QVERIFY(errors.isEmpty());frames.clear();
         QTRY_VERIFY_WITH_TIMEOUT(visible(420000000),5000);QVERIFY(errors.isEmpty());frames.clear();
         QTRY_VERIFY_WITH_TIMEOUT(visible(20000000),5000);QVERIFY(errors.isEmpty());
+        if(codec=="srt") {
+            frames.clear();
+            subtitles.load(0,source,1,"subrip",{{"size",72},{"color","#ff0000"}});
+            QTRY_VERIFY_WITH_TIMEOUT(visible(20000000),5000);
+            QVERIFY(errors.isEmpty());
+            const auto image=qvariant_cast<QImage>(frames.last().first());
+            bool red=false;
+            for(int y=0;y<image.height() && !red;++y)for(int x=0;x<image.width();++x) {
+                const auto pixel=image.pixel(x,y);
+                if(qAlpha(pixel)>128 && qRed(pixel)>128 && qGreen(pixel)<16 && qBlue(pixel)<16){red=true;break;}
+            }
+            QVERIFY(red);
+        }
     }
     void bundledMadvr() {
         QTemporaryDir dir;const QString source=dir.filePath("sample.mkv");QProcess ffmpeg;ffmpeg.start("C:/PortableSoft/FFmpegFreeUI ReadyToRun x64/ffmpeg.exe",{"-v","error","-f","lavfi","-i","testsrc2=size=320x180:rate=24:duration=10","-f","lavfi","-i","sine=duration=10","-c:v","libx264","-preset","ultrafast","-c:a","aac","-y",source});QVERIFY(ffmpeg.waitForFinished(15000));QCOMPARE(ffmpeg.exitCode(),0);QWidget surface;surface.resize(640,360);surface.show();

@@ -19,6 +19,7 @@ class QTreeWidget;
 class QTreeWidgetItem;
 class QTabWidget;
 class QTemporaryDir;
+class QTimer;
 
 namespace vsr {
 class PreparedFiles;
@@ -27,13 +28,15 @@ class ExportWindow final : public QWidget {
     Q_OBJECT
 public:
     explicit ExportWindow();
-    void setRoutes(int count,int selected);
+    void setRoutes(const QList<QStringList> &groups, int selected);
     int selectedRoute() const;
+    int selectedTimeGroup() const;
     void setCurrentSource(const QString &source);
+    void setSourceStreams(const QJsonArray &streams);
     void receiveExternalCommand(const QString &command);
     void setScriptBuilder(std::function<ScriptBuildResult(const QString &)> builder);
     bool addJob(const QString &command, const QString &output, const QString &source,
-                const QString &script, double durationSeconds, QString *error = nullptr);
+                const QString &script, double durationSeconds, QString *error = nullptr, bool timeGroup = false);
     void setComposition(const QString &script, const QStringList &sources, double audioOffset, bool muted, const QString &description, const QSize &outputSize);
     bool isBusy() const;
     QJsonArray jobsStatus() const;
@@ -65,7 +68,9 @@ private:
     void removeWaiting();
     void restartStopped();
     void rememberCommand();
-    QComboBox *history_=nullptr,*routes_=nullptr;
+    void updateCommandAdvice();
+    QComboBox *history_=nullptr,*routes_=nullptr,*groups_=nullptr;
+    QList<QStringList> routeGroups_;
     std::shared_ptr<Job> jobFor(QTreeWidgetItem *item) const;
     ExportPipeline pipeline_;
     QHash<quint64, std::shared_ptr<Job>> jobs_;
@@ -78,6 +83,10 @@ private:
     QPlainTextEdit *log_ = nullptr;
     QLineEdit *singleOutput_ = nullptr;
     QLabel *sourceLabel_ = nullptr;
+    QPlainTextEdit *commandAdvice_ = nullptr;
+    QTimer *adviceTimer_ = nullptr;
+    QHash<QString, QString> encoderChecks_;
+    QJsonArray sourceStreams_;
     QLabel *message_ = nullptr;
     QComboBox *destination_ = nullptr;
     QLineEdit *directory_ = nullptr;

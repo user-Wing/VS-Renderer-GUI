@@ -4,9 +4,9 @@ Qt构建新原生VS源时，用 `cmake -S . -B build/mingw-release -DVSR_FFMPEG_
 
 2026-11-14 色彩续修沿用固定248cb9b及更新的汇总补丁，标准脚本额外复制`FrameColorMetadata.h`；通用/SDR字节码必须完整重生成。外部帧v2为240字节，v1的112字节前缀保留，通过可选查询协商版本。GUI同时构建`vsr-source.dll`，Full部署不可遗漏；验证与限制见 [色彩修复](../development/color-fix-20261114.md)。
 
-## 1.2.0 当前基线
+## 1.2.2 当前基线
 
-使用上游 IO PR #77 的 `2fb8f25b3f69f3a6cddd1d5ab8c98d748e6d22e9` 构建，依次应用 `patches/3fp-vsp-1.2.0.patch` 和 `patches/3fp-vsp-sustained-predecode.patch`，最后应用 `patches/3fp-vsp-av1-jog.patch`，为本地 4K AV1 无音轨素材保留逐帧和连续定位所需的画面。脚本会重新生成普通及 SDR 专用着色器。默认呈现后端为 D3D11，在播放器实验设置中可切换为 D3D12。
+使用上游 IO PR #77 的 `2fb8f25b3f69f3a6cddd1d5ab8c98d748e6d22e9` 构建，依次应用 `patches/3fp-vsp-1.2.0.patch` 和 `patches/3fp-vsp-sustained-predecode.patch`，最后应用 `patches/3fp-vsp-av1-jog.patch`，为本地 4K AV1 无音轨素材保留逐帧和连续定位所需的画面。随后应用 `patches/3fp-vsp-1.2.2.patch`，更新暂停续播、PCM 响度标准化和内嵌 SubRip 样式入口。最后应用 `patches/3fp-vsp-1.2.2-audio-buffer.patch`，为完整 PCM 块预留空间，并在共享模式续播时恢复尚有数据的 WASAPI 缓冲。脚本会重新生成普通及 SDR 专用着色器。默认呈现后端为 D3D11，在播放器实验设置中可切换为 D3D12。
 
 ## 1.1.6 历史基线
 

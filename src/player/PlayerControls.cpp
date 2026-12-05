@@ -156,7 +156,8 @@ void PlayerWindow::updateTransportWidth() {
 void PlayerWindow::fitTransportControls() {
     const int available=settings_->value("experimental/oversize",false).toBool()
         ? qMin(width(),screen()->availableGeometry().width()) : width();
-    time_->setFixedWidth(minimalMode_ ? 76 : 110);
+    const auto timeExample=minimalMode_ ? QStringLiteral("00:00:00") : QStringLiteral("00:00:00.000");
+    time_->setFixedWidth(qMax(minimalMode_ ? 76 : 110,time_->fontMetrics().horizontalAdvance(timeExample)+14));
     const auto controlWidth=[](QWidget *widget) {
         return qBound(widget->minimumWidth(),widget->sizeHint().width(),widget->maximumWidth());
     };

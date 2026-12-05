@@ -188,7 +188,7 @@ private:
     bool updateLoop(qint64 time, bool ended);
     qint64 loopIn_=-1,loopOut_=-1;
     bool loopEnabled_=false;
-    void showSubtitleStyle();
+    void showSubtitleStyle(bool global);
     void selectSubtitle(int slot, int stream);
     void attachSubtitle(const QString &path, int slot = 0);
     void attachAudio(const QString &path);

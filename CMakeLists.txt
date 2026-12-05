@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(VSRenderer VERSION 1.2.1 LANGUAGES C CXX)
+project(VSRenderer VERSION 1.2.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -145,11 +145,12 @@ qt_add_executable(VSRenderer WIN32
     src/ui/AnalysisExport.cpp
     src/ui/AnalysisPage.cpp
     src/ui/AnalysisPage.h
+    src/ui/BitstreamAnalysis.cpp src/ui/BitstreamAnalysisView.cpp src/ui/BitstreamAnalysisPlugins.cpp src/ui/BitstreamAnalysis.h
     src/graph/PresetStore.cpp
     src/ui/PresetDialog.cpp
     src/ui/PresetCommunityDialog.cpp
     src/ui/PresetCommunityDialog.h
-    src/ui/CommunityPage.cpp src/ui/CommunityPage.h
+    src/ui/CommunityPage.cpp src/ui/CommunityPage.h src/ui/AListDownloadPage.cpp src/ui/AListDownloadPage.h
     src/ui/CommunityMarkdownEditor.cpp src/ui/CommunityMarkdownEditor.h
     src/ui/CommunityWebView.cpp src/ui/CommunityWebView.h
     src/main.cpp

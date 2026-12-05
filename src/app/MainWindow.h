@@ -8,6 +8,7 @@
 #include <QMainWindow>
 #include <QJsonObject>
 #include <QList>
+#include <QColor>
 
 #include <memory>
 #include <vector>
@@ -23,6 +24,7 @@ class QListWidget;
 class QPushButton;
 class QSlider;
 class QTimer;
+class QToolBar;
 class QStackedWidget;
 class QToolButton;
 class QSplitter;
@@ -35,6 +37,7 @@ class TestAgentIntegration;
 namespace vsr {
 
 class AnalysisPage;
+class BitstreamAnalysis;
 class RenderRoute;
 class ParameterEditor;
 class CompareView;
@@ -85,10 +88,11 @@ private:
     QWidget *buildTransport();
     void applyPreviewScaling();
     QWidget *buildTimeGroups();
+    void updateTimeGroupBounds();
     void refreshTimeGroups(int selected);
     QList<FilterTimeGroup> currentTimeGroups() const;
     void replaceTimeGroups(const QList<FilterTimeGroup> &groups);
-    void buildToolbar();
+    QToolBar *buildToolbar();
     void selectPage(int index);
     void showSettings();
     std::unique_ptr<PlayerLanguage> language_;
@@ -115,10 +119,27 @@ private:
     void copyPreviewFrame(int route);
     void updateRouteChoices();
     void renderAdditionalRoute(int index);
+    void createDifferenceRoutes(int route);
+    void loadDifferenceRoute(int index);
+    void removeDifferenceRoutes(int route = -1);
+    void removeDifferenceRoute(int index);
+    void updateDisplayedRoutes();
+    void syncPreviewView(PreviewPane *from, float zoom, float x, float y);
+    QString differenceModeName(bool modified) const;
     void scanWorkingFolder(const QString &folder = {});
     struct RouteState {QList<FilterTimeGroup> groups{{QStringLiteral("全片"),0,{}}};QString preset;bool visible=true;QString previewScript;};
     QList<RouteState> routes_{{}};
     std::vector<std::unique_ptr<RenderRoute>> additionalRoutes_;
+    struct DifferenceRoute {
+        int sourceRoute;
+        bool modified;
+        bool visible;
+        QColor background = Qt::white;
+        QString script;
+        std::unique_ptr<RenderRoute> preview;
+    };
+    std::vector<DifferenceRoute> differenceRoutes_;
+    int differenceSelection_ = -1;
     int routeIndex_=0;
     QComboBox *routeChoice_=nullptr,*sourceChoice_=nullptr;
     QStackedWidget *sourceInputStack_=nullptr;
@@ -127,6 +148,7 @@ private:
     bool loadSource(const QString &path, bool allowMissing = false);
     void showScript();
     void validateScript();
+    void renderPrimaryRoute();
     void exportCurrentResult();
     void togglePlayback();
     void stepPreview(int direction, bool keyframe);
@@ -166,8 +188,10 @@ private:
     std::unique_ptr<ThreeFpPlayer> processedPlayer_;
     std::unique_ptr<VapourSynthFrameServer> frameServer_;
     std::unique_ptr<ExportWindow> exportWindow_;
+    QString exportProbeSource_;
     bool pendingPreview_ = false;
     std::unique_ptr<AnalysisPage> analysisPage_;
+    std::unique_ptr<BitstreamAnalysis> bitstreamAnalysis_;
     AgentSession *agentSession_ = nullptr;
     AgentPage *agentPage_ = nullptr;
     AgentInstructions *agentInstructions_ = nullptr;
@@ -188,7 +212,6 @@ private:
     QListWidget *timeGroupList_ = nullptr;
     QSpinBox *groupStart_ = nullptr, *groupFrame_ = nullptr;
     qint64 groupFrameBoundary(const FilterTimeGroup &group) const;
-    QLineEdit *groupName_ = nullptr;
     QSplitter *content_ = nullptr;
     QWidget *featureOne_ = nullptr, *featureTwo_ = nullptr, *pipelinePanel_ = nullptr, *fileInput_ = nullptr;
     QList<int> featureWidths_{290,310};
@@ -216,6 +239,10 @@ private:
     QCheckBox *vrrPresent_ = nullptr;
     QCheckBox *vrrPacing_ = nullptr;
     QPushButton *playButton_ = nullptr;
+    QPushButton *decoderButton_ = nullptr;
+    unsigned decodeMode_ = 2;
+    qint64 decoderReopenPosition_ = -1;
+    bool resumeAfterDecoderSwitch_ = false;
     QTimer *stateTimer_ = nullptr;
     bool playing_ = false;
     bool timelinePressed_ = false;

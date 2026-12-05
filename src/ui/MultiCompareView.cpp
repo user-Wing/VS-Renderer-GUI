@@ -1,15 +1,55 @@
 #include "ui/MultiCompareView.h"
 #include "ui/PreviewPane.h"
 #include <QComboBox>
+#include <QAbstractItemView>
 #include <QToolButton>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QSignalBlocker>
 #include <algorithm>
 namespace vsr {
+namespace {
+constexpr int routeArrowWidth = 24;
+constexpr qreal routeArrowFillScale = 0.8;
+constexpr int routeTextInset = 8;
+
+class RouteSelector final : public QComboBox {
+public:
+    using QComboBox::QComboBox;
+    bool renderHeader = false;
+
+protected:
+    void paintEvent(QPaintEvent *event) override
+    {
+        if (!renderHeader) {
+            QComboBox::paintEvent(event);
+            return;
+        }
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.fillRect(rect(), underMouse() || hasFocus() ? QColor("#2b3239") : QColor("#1e1e1e"));
+        const auto arrow = rect().adjusted(width() - routeArrowWidth - 1, 1, -1, -1);
+        const qreal insetX = arrow.width() * (1 - routeArrowFillScale) / 2;
+        const qreal insetY = arrow.height() * (1 - routeArrowFillScale) / 2;
+        const auto background = QRectF(arrow).adjusted(insetX, insetY, -insetX, -insetY);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor("#dce5ee"));
+        painter.drawRoundedRect(background, 2 * routeArrowFillScale, 2 * routeArrowFillScale);
+        const QPointF center = arrow.center();
+        painter.setBrush(QColor("#1e2328"));
+        painter.drawPolygon(QPolygonF{center + QPointF(-4.5, -2), center + QPointF(4.5, -2), center + QPointF(0, 3)});
+        const auto label = rect().adjusted(routeTextInset, 0, -routeArrowWidth - routeTextInset, 0);
+        painter.setPen(QColor("#edf1f5"));
+        painter.drawText(label, Qt::AlignLeft | Qt::AlignVCenter,
+            fontMetrics().elidedText(currentText(), Qt::ElideRight, label.width()));
+    }
+};
+}
+
 MultiCompareView::MultiCompareView(QWidget *parent) : QWidget(parent)
 {
     setMinimumSize(320, 200);
-    for (int i = 0; i < 9; ++i) {
+    for (int i = 0; i < int(panes_.size()); ++i) {
         clips_[i] = new QWidget(this);
         clips_[i]->setAttribute(Qt::WA_NativeWindow);
         panes_[i] = new PreviewPane(QStringLiteral("视频 %1").arg(i + 1), QStringLiteral("直接解码"), clips_[i]);
@@ -17,7 +57,7 @@ MultiCompareView::MultiCompareView(QWidget *parent) : QWidget(parent)
         panes_[i]->setMinimumSize(0, 0);
         panes_[i]->setPlaceholderText(QStringLiteral("等待视频"));
         clips_[i]->hide();
-        selectors_[i] = new QComboBox(this);
+        selectors_[i] = new RouteSelector(this);
         selectors_[i]->setMinimumWidth(0);
         selectors_[i]->setStyleSheet(QStringLiteral("min-height:0px; padding:0 4px;"));
         selectors_[i]->hide();
@@ -44,6 +84,11 @@ MultiCompareView::MultiCompareView(QWidget *parent) : QWidget(parent)
 }
 PreviewPane *MultiCompareView::pane(int video) const { return panes_.at(video); }
 QRect MultiCompareView::cellRect(int slot) const { return cells_.value(slot); }
+void MultiCompareView::insertSource(int video, int firstUnused)
+{
+    std::rotate(clips_.begin() + video, clips_.begin() + firstUnused, clips_.begin() + firstUnused + 1);
+    std::rotate(panes_.begin() + video, panes_.begin() + firstUnused, panes_.begin() + firstUnused + 1);
+}
 void MultiCompareView::removeSource(int video)
 {
     clips_[video]->hide();
@@ -66,6 +111,18 @@ void MultiCompareView::setSlots(const QList<int> &assignments, Layout layout)
 }
 void MultiCompareView::setDivision(double x, double y) { x_ = std::clamp(x, .05, .95); y_ = std::clamp(y, .1, .9); arrange(); }
 void MultiCompareView::setSourceControlsVisible(bool visible) { sourceControlsVisible_=visible;arrange(); }
+void MultiCompareView::setRouteSelectorsVisible(bool visible)
+{
+    if (visible && selectors_[0]->objectName().isEmpty()) {
+        for (int i = 0; i < int(selectors_.size()); ++i) {
+            auto *selector = static_cast<RouteSelector *>(selectors_[i]);
+            selector->renderHeader = true;
+            selector->setAttribute(Qt::WA_NativeWindow);
+            selector->setObjectName(QStringLiteral("rendererPreviewRouteSelector%1").arg(i));
+        }
+    }
+    routeSelectorsVisible_ = visible;
+}
 void MultiCompareView::resizeEvent(QResizeEvent *) { arrange(); }
 bool MultiCompareView::isWipe() const
 {
@@ -130,7 +187,7 @@ void MultiCompareView::arrange()
                             (i % 3 + 1) * w / 3 - (i % 3) * w / 3,
                             (i / 3 + 1) * h / rows - (i / 3) * h / rows);
     }
-    for (int i = 0; i < 9; ++i) {
+    for (int i = 0; i < int(panes_.size()); ++i) {
         if (!slots_.contains(i)) clips_[i]->hide();
         if (i >= n) { selectors_[i]->hide(); remove_[i]->hide(); }
     }
@@ -149,8 +206,25 @@ void MultiCompareView::arrange()
             selectors_[i]->setCurrentIndex(video);
             selectors_[i]->setToolTip(selectors_[i]->currentText());
         }
-        selectors_[i]->setVisible(sourceControlsVisible_);
+        if (routeSelectorsVisible_) {
+            auto *control = selectors_[i];
+            const int headerWidth = wipe ? selector.width() : cell.width();
+            int popupWidth = 0;
+            for (int row = 0; row < control->count(); ++row)
+                popupWidth = qMax(popupWidth, control->fontMetrics().horizontalAdvance(control->itemText(row)));
+            const int padding = routeArrowWidth + 2 * routeTextInset + 3;
+            control->view()->setMinimumWidth(popupWidth + padding);
+            control->setAccessibleName(control->currentText());
+            const int wanted = qMax(120, control->fontMetrics().horizontalAdvance(control->currentText()) + padding);
+            const int available = qMax(1, headerWidth - 12);
+            const int labelWidth = qMin(wanted, available);
+            const int remaining = available - labelWidth;
+            panes_[video]->setHeaderBadgesVisible(remaining >= 140, remaining >= 55);
+            control->setGeometry(selector.x() + 6, selector.y() + 2, labelWidth, 28);
+        } else panes_[video]->setHeaderBadgesVisible(true, true);
+        selectors_[i]->setVisible(sourceControlsVisible_ || routeSelectorsVisible_);
         panes_[video]->setChromeVisible(!wipe);
+        panes_[video]->setTitleVisible(!routeSelectorsVisible_);
         if (wipe) {
             // Same-sized native surfaces, one common origin. Only HWND parent clips move.
             clips_[video]->setGeometry(cell.translated(0, top));
@@ -161,6 +235,7 @@ void MultiCompareView::arrange()
             panes_[video]->setGeometry(0, 0, viewport.width(), viewport.height());
         }
         clips_[video]->show();
+        if (routeSelectorsVisible_) selectors_[i]->raise();
     }
     // Hiding a pressed handle releases mouse capture. Never hide/show it on a move.
     for (int i = 0; i < 5; ++i) {

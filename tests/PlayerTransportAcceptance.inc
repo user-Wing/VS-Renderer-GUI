@@ -118,6 +118,55 @@ void checkPausedTransport() {
 
 }
 
+void checkRapidPauseResume() {
+    const auto video=qEnvironmentVariable("VSR_TRANSPORT_MEDIA");
+    if(video.isEmpty())QSKIP("Set VSR_TRANSPORT_MEDIA to a local test video with audio.");
+    QFETCH(int,mode);
+    QSettings settings(configPath(),QSettings::IniFormat);
+    settings.setValue("decode/mode",mode);
+    settings.setValue("basic/autoplay",true);
+    settings.setValue("playback/remember",false);
+    settings.setValue("playback/rememberTracks",false);
+    settings.setValue("audio/normalize",qEnvironmentVariable("VSR_TRANSPORT_NORMALIZE")!="0");
+    settings.setValue("audio/renderer","3FP");
+    settings.setValue("player/renderer","D3D11");
+    settings.remove("player/preset");
+    settings.sync();
+    PlayerWindow player;
+    player.resize(960,540);
+    player.show();
+    QVERIFY(player.openFile(video));
+    QTRY_VERIFY_WITH_TIMEOUT(player.playing_ && player.position()>=35'000'000,10000);
+    const auto first=player.snapshot();
+    QVERIFY(first.selectedAudioStream>=0 && first.bufferedAudio100ns>0);
+    for(int i=0;i<16;++i) {
+        QTest::keyClick(&player,Qt::Key_Space);
+        QTRY_COMPARE_WITH_TIMEOUT(player.snapshot().state,ThreeFpState::Paused,1000);
+        QTest::keyClick(&player,Qt::Key_Space);
+        QTRY_COMPARE_WITH_TIMEOUT(player.snapshot().state,ThreeFpState::Playing,1000);
+        QTest::qWait(20+(i%4)*32);
+        QVERIFY(player.position()<first.position100ns+30'000'000);
+    }
+    for(int i=0;i<8;++i) {
+        QTest::keyClick(&player,Qt::Key_Space);
+        QTest::keyClick(&player,Qt::Key_Space);
+        QTRY_COMPARE_WITH_TIMEOUT(player.snapshot().state,ThreeFpState::Playing,1000);
+        QVERIFY(player.playing_);
+    }
+    const auto resumed=player.snapshot();
+    QTest::qWait(1100);
+    const auto last=player.snapshot();
+    QCOMPARE(last.state,ThreeFpState::Playing);
+    QVERIFY(last.position100ns<first.position100ns+45'000'000);
+    QVERIFY(last.audioPosition100ns>resumed.audioPosition100ns+7'000'000);
+    QVERIFY(last.presentedVideoFrames>resumed.presentedVideoFrames);
+    QCOMPARE(last.audioUnderruns,first.audioUnderruns);
+    QCOMPARE(last.audioRejectedFrames,first.audioRejectedFrames);
+    ThreeFpAudioLevels output;
+    QTRY_VERIFY_WITH_TIMEOUT(player.clock_->audioLevels(output,false) &&
+        output.channels>0 && output.values[0]>.005f,1000);
+}
+
 void exactSeekTargetsData() {
     QTest::addColumn<QString>("operation");
     QTest::addColumn<int>("mode");

@@ -905,7 +905,7 @@ void PlayerWindow::updateState() {
     if(frameJumpTarget_>=0){const auto rendered=outputSnapshot();if(rendered.swapChainPresents>frameJumpPresents_ && rendered.frameIndex==frameJumpTarget_)frameJumpTarget_=-1;}
     if (playing_ && (snap.state == ThreeFpState::Ended || (lav_ && duration > 0 && at >= duration - 10000))) { playing_ = false; if (lav_) lav_->pause(); clock_->pause(); play_->setText(QStringLiteral("▶")); }
     if ((madvrMode() || direct_) && ready_) lastFrame_=frameAtPosition100ns(at,clip_.totalFrames,clip_.fpsNumerator,clip_.fpsDenominator);
-    if(++subtitleTick_>=3 && !source_.isEmpty()) {subtitleTick_=0;if(audioMode_)updateAudioLyrics(at);if(!audioMode_ || !externalSubtitle_.isEmpty() || !externalSecondarySubtitle_.isEmpty())subtitles_->render(at,pane_->surface()->size()*pane_->surface()->devicePixelRatioF(),QSize(clip_.width,clip_.height),subtitleVisible_);else audioSubtitle_->hide();}
+    if(++subtitleTick_>=3 && !source_.isEmpty()) {subtitleTick_=0;if(audioMode_)updateAudioLyrics(at);if(!audioMode_ || !externalSubtitle_.isEmpty() || !externalSecondarySubtitle_.isEmpty())subtitles_->render(at,pane_->surface()->size()*pane_->surface()->devicePixelRatioF(),QSize(clip_.width,clip_.height),subtitleVisible_,settings_->value("subtitle/naturalPgs",true).toBool());else audioSubtitle_->hide();}
     updateProfile();
     if (++infoTick_ >= 50) { infoTick_ = 0; updateInfo(); }
     if(!positionTimer_.isValid() || positionTimer_.elapsed()>=5000){positionTimer_.restart();savePosition();}

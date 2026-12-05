@@ -1,0 +1,1131 @@
+diff --git a/FFF.Native/3FP/IO/HttpMediaSource.cpp b/FFF.Native/3FP/IO/HttpMediaSource.cpp
+index c93c887..db559a9 100644
+--- a/FFF.Native/3FP/IO/HttpMediaSource.cpp
++++ b/FFF.Native/3FP/IO/HttpMediaSource.cpp
+@@ -16,6 +16,7 @@ namespace {
+ Result MapReadResult(const int result, const DWORD lastError) noexcept {
+     if (result >= 0) return MakeOk(true);
+     if (result == AVERROR_EOF) return MakeEof();
++    if (result == AVERROR(EAGAIN)) return MakeWouldBlock();
+     if (result == AVERROR(ETIMEDOUT) || lastError == ERROR_WINHTTP_TIMEOUT)
+         return MakeRetryable(Error::Timeout);
+     if (result == AVERROR_EXIT) return MakeWouldBlock();
+@@ -36,9 +37,10 @@ Result MapReadResult(const int result, const DWORD lastError) noexcept {
+ std::unique_ptr<HttpMediaSource> HttpMediaSource::Create(const std::string& urlUtf8,
+     const IoOptions& options, Result& result, std::string& error) noexcept {
+     auto source = std::unique_ptr<HttpMediaSource>(new HttpMediaSource());
+-    const auto deadline = GetTickCount64() +
+-        static_cast<ULONGLONG>(std::max<std::uint32_t>(options.openDeadlineMs, 1000));
+-    source->reader_ = HttpMediaReader::Open(urlUtf8, deadline, &source->interrupt_, error);
++    const auto openBudget = std::max<std::uint32_t>(options.openDeadlineMs, 1000);
++    const auto deadline = GetTickCount64() + static_cast<ULONGLONG>(openBudget);
++    source->reader_ = HttpMediaReader::Open(urlUtf8, deadline, &source->interrupt_, error,
++        openBudget, options.allowReconnect);
+     if (source->reader_ == nullptr) {
+         result = MakeFatal(Error::NotFound);
+         return nullptr;
+@@ -76,10 +78,11 @@ Result HttpMediaSource::Read(std::uint8_t* destination, const std::uint32_t capa
+     if (reader_ == nullptr) return MakeFatal(Error::Internal);
+     if (capacity == 0) return MakeWouldBlock();
+     // A Range-backed origin can resume at the exact byte after a dropped
+-    // connection. Retry the same position with a fresh request instead of
+-    // surfacing one transient disconnect as EOF/session failure. Without a
+-    // validated 206 there is no resumable coordinate, so keep the failure.
+-    for (int attempt = 0; attempt <= 3; ++attempt) {
++    // connection. OpenEx's FFF3FPIoAllowReconnect flag decides whether that
++    // retry is permitted; without it, report the transient failure after the
++    // first attempt instead of hiding it behind internal retries.
++    const int maxAttempts = options.allowReconnect ? 3 : 0;
++    for (int attempt = 0; attempt <= maxAttempts; ++attempt) {
+         const auto result = reader_->Read(destination, static_cast<int>(capacity),
+             options.readIdleTimeoutMs, interrupt_, position_);
+         if (result > 0) {
+@@ -93,7 +96,7 @@ Result HttpMediaSource::Read(std::uint8_t* destination, const std::uint32_t capa
+         // range). EOF is then a range boundary, not the media end; resume at
+         // the exact next byte with a new Range request.
+         if (result == AVERROR_EOF && reader_->Seekable() && reader_->SizeKnown() &&
+-            position_ < reader_->Size() && attempt < 3) {
++            position_ < reader_->Size() && attempt < maxAttempts) {
+             if (interrupt_.callback != nullptr && interrupt_.callback(interrupt_.opaque) != 0)
+                 return MakeWouldBlock();
+             std::string error;
+@@ -103,7 +106,7 @@ Result HttpMediaSource::Read(std::uint8_t* destination, const std::uint32_t capa
+                 return MapReadResult(AVERROR(EIO), reader_->LastError());
+             continue;
+         }
+-        if (mapped.status != Status::Retryable || attempt == 3 || !reader_->Seekable())
++        if (mapped.status != Status::Retryable || attempt == maxAttempts || !reader_->Seekable())
+             return mapped.status == Status::Ok ? MakeFatal(Error::Internal) : mapped;
+         if (interrupt_.callback != nullptr && interrupt_.callback(interrupt_.opaque) != 0)
+             return MakeWouldBlock();
+diff --git a/FFF.Native/3FP/IO/InputPacketPump.cpp b/FFF.Native/3FP/IO/InputPacketPump.cpp
+index 88ac3a7..fc6d5af 100644
+--- a/FFF.Native/3FP/IO/InputPacketPump.cpp
++++ b/FFF.Native/3FP/IO/InputPacketPump.cpp
+@@ -30,12 +30,13 @@ InputPacketPump::~InputPacketPump() {
+ }
+ 
+ bool InputPacketPump::Start(AVFormatContext* format, const std::size_t maxBytes,
+-    Interrupt externalInterrupt) noexcept {
++    Interrupt externalInterrupt, const bool retryTransientReadErrors) noexcept {
+     if (format == nullptr) return false;
+     Stop();
+     format_ = format;
+     previousInterrupt_ = format->interrupt_callback;
+     externalInterrupt_ = std::move(externalInterrupt);
++    retryTransientReadErrors_ = retryTransientReadErrors;
+     maxBytes_.store(std::max<std::size_t>(maxBytes, 1024), std::memory_order_relaxed);
+     stopRequested_.store(false, std::memory_order_release);
+     endOfStream_.store(false, std::memory_order_release);
+@@ -45,6 +46,7 @@ bool InputPacketPump::Start(AVFormatContext* format, const std::size_t maxBytes,
+     measuredBps_.store(0, std::memory_order_relaxed);
+     peakBps_.store(0, std::memory_order_relaxed);
+     startTickMs_ = NowTickMs();
++    lastProgressTickMs_.store(startTickMs_, std::memory_order_release);
+     windowStartTickMs_ = startTickMs_;
+     windowBytes_ = 0;
+     {
+@@ -126,7 +128,16 @@ int InputPacketPump::InterruptCallback(void* opaque) noexcept {
+ 
+ void InputPacketPump::Run() noexcept {
+     const bool trace = std::getenv("FFF_IO_TRACE") != nullptr;
++    constexpr std::uint64_t kTransientReadRetryWindowMs = 120'000;
++    const auto sleepInterruptible = [this](std::uint64_t ms) noexcept {
++        while (ms > 0 && !stopRequested_.load(std::memory_order_acquire)) {
++            const auto slice = std::min<std::uint64_t>(ms, 100);
++            std::this_thread::sleep_for(std::chrono::milliseconds(slice));
++            ms -= slice;
++        }
++    };
+     auto* packet = av_packet_alloc();
++    int transientAttempt = 0;
+     if (trace) {
+         std::fprintf(stderr, "[io-pump] start format=%s pb=%p eof=%d pos=%lld nb=%d\n",
+             format_->iformat && format_->iformat->name ? format_->iformat->name : "?",
+@@ -155,10 +166,45 @@ void InputPacketPump::Run() noexcept {
+         if (stopRequested_.load(std::memory_order_acquire)) break;
+         if (result < 0) {
+             if (result == AVERROR(EAGAIN)) {
+-                std::this_thread::sleep_for(std::chrono::milliseconds(2));
++                sleepInterruptible(2);
++                continue;
++            }
++            if (result == AVERROR_EOF) {
++                errorCode_.store(0, std::memory_order_release);
++                endOfStream_.store(true, std::memory_order_release);
++                if (trace) std::fprintf(stderr, "[io-pump] eof packets=%llu\n",
++                    static_cast<unsigned long long>(packetsRead_.load()));
++                break;
++            }
++            const bool transient = result == AVERROR(ETIMEDOUT) ||
++                result == AVERROR(EIO) || result == AVERROR(ECONNRESET) ||
++                result == AVERROR(EPIPE) || result == AVERROR(ECONNABORTED);
++            if (retryTransientReadErrors_ && transient) {
++                errorCode_.store(result, std::memory_order_release);
++                const auto now = NowTickMs();
++                const auto lastProgress = lastProgressTickMs_.load(std::memory_order_acquire);
++                if (now >= lastProgress &&
++                    now - lastProgress >= kTransientReadRetryWindowMs) {
++                    endOfStream_.store(true, std::memory_order_release);
++                    if (trace) std::fprintf(stderr,
++                        "[io-pump] transient read failed after %llums result=%d\n",
++                        static_cast<unsigned long long>(now - lastProgress), result);
++                    break;
++                }
++                // Do not turn a range boundary or a dead socket into EOF. The
++                // queue stays live, the session can keep presenting buffered
++                // packets, and Stop() can still cancel the wait promptly.
++                constexpr std::uint64_t kBackoffMs = 250;
++                const auto backoff = std::min<std::uint64_t>(
++                    kBackoffMs << std::min(transientAttempt, 3), 2000);
++                ++transientAttempt;
++                if (trace) std::fprintf(stderr,
++                    "[io-pump] transient read result=%d retry in %llums\n",
++                    result, static_cast<unsigned long long>(backoff));
++                sleepInterruptible(backoff);
+                 continue;
+             }
+-            if (result != AVERROR_EOF) errorCode_.store(result, std::memory_order_release);
++            errorCode_.store(result, std::memory_order_release);
+             endOfStream_.store(true, std::memory_order_release);
+             if (trace) std::fprintf(stderr, "[io-pump] end result=%d packets=%llu\n",
+                 result, static_cast<unsigned long long>(packetsRead_.load()));
+@@ -173,6 +219,9 @@ void InputPacketPump::Run() noexcept {
+             endOfStream_.store(true, std::memory_order_release);
+             break;
+         }
++        transientAttempt = 0;
++        errorCode_.store(0, std::memory_order_release);
++        lastProgressTickMs_.store(NowTickMs(), std::memory_order_release);
+         const auto size = static_cast<std::size_t>(std::max(packet->size, 0));
+         const int streamIndex = packet->stream_index;
+         // The demuxer may return a packet that aliases an AVIO/demuxer buffer.
+diff --git a/FFF.Native/3FP/IO/InputPacketPump.h b/FFF.Native/3FP/IO/InputPacketPump.h
+index 486c2f8..1630027 100644
+--- a/FFF.Native/3FP/IO/InputPacketPump.h
++++ b/FFF.Native/3FP/IO/InputPacketPump.h
+@@ -41,6 +41,11 @@ public:
+     InputPacketPump& operator=(const InputPacketPump&) = delete;
+ 
+-    bool Start(AVFormatContext* format, std::size_t maxBytes, Interrupt externalInterrupt) noexcept;
++    // `retryTransientReadErrors` is for network sources: a timeout/EIO from a
++    // Range or SMB read is not EOF. The pump keeps its queue alive and retries
++    // with bounded backoff until progress or the hard stall window expires.
++    // Local-disk errors stay terminal so a bad file cannot spin forever.
++    bool Start(AVFormatContext* format, std::size_t maxBytes, Interrupt externalInterrupt,
++        bool retryTransientReadErrors = false) noexcept;
+     void Stop() noexcept;
+ 
+     // P0 VBR: the compressed-byte window is a live target, not a fixed 12 MiB.
+@@ -85,6 +90,8 @@ private:
+     std::atomic<bool> running_{false};
+     std::atomic<bool> endOfStream_{false};
+     std::atomic<int> errorCode_{0};
++    bool retryTransientReadErrors_ = false;
++    std::atomic<std::uint64_t> lastProgressTickMs_{0};
+     std::atomic<std::uint64_t> packetsRead_{0};
+     std::atomic<std::uint64_t> bytesRead_{0};
+     std::atomic<std::uint64_t> measuredBps_{0};
+diff --git a/FFF.Native/3FP/IO/PacketCache.h b/FFF.Native/3FP/IO/PacketCache.h
+index 822842b..7a705c5 100644
+--- a/FFF.Native/3FP/IO/PacketCache.h
++++ b/FFF.Native/3FP/IO/PacketCache.h
+@@ -7,6 +7,7 @@ extern "C" {
+ }
+ 
+ #include <cstdint>
++#include <deque>
+ #include <memory>
+ #include <vector>
+ 
+@@ -71,7 +72,9 @@ private:
+     std::uint64_t bytes_ = 0;
+     std::uint64_t generation_ = 1;
+     std::uint32_t keyframeCount_ = 0;
+-    std::vector<Entry> entries_;
++    // Deque: eviction is a hot path and vector::erase(begin()) moves every
++    // retained packet; erase(front()) here is O(1).
++    std::deque<Entry> entries_;
+ };
+ 
+ } // namespace FFFPlayer::Io
+diff --git a/FFF.Native/3FP/Stream/DashSegmentSource.cpp b/FFF.Native/3FP/Stream/DashSegmentSource.cpp
+index ea93d99..423e9b7 100644
+--- a/FFF.Native/3FP/Stream/DashSegmentSource.cpp
++++ b/FFF.Native/3FP/Stream/DashSegmentSource.cpp
+@@ -129,7 +129,7 @@ bool DashSegmentSource::FetchUrl(const std::string& url, const std::string& rang
+         error = "DASH segment ended before the declared mediaRange.";
+         return false;
+     }
+-    if (!cache_.Put(cacheKey, bytes)) {
++    if (!cache_.Put(cacheKey, std::move(bytes))) {
+         error = "DASH segment exceeds the segment cache capacity.";
+         return false;
+     }
+diff --git a/FFF.Native/3FP/Stream/SegmentCache.h b/FFF.Native/3FP/Stream/SegmentCache.h
+index 5c8ea31..20c0b45 100644
+--- a/FFF.Native/3FP/Stream/SegmentCache.h
++++ b/FFF.Native/3FP/Stream/SegmentCache.h
+@@ -5,6 +5,7 @@
+ #include <memory>
+ #include <mutex>
+ #include <unordered_map>
++#include <utility>
+ #include <vector>
+ 
+ // P3 shared segment cache. HLS and DASH both feed it; it is keyed by a caller
+@@ -44,6 +45,29 @@ public:
+         return true;
+     }
+ 
++    // The request worker owns the filled segment buffer and drops it right
++    // after this call; moving it into the shared immutable value removes the
++    // second full-segment memcpy that the const-ref overload performs.
++    bool Put(const std::uint64_t key, std::vector<std::uint8_t>&& bytes) {
++        if (bytes.size() > maxBytes_) return false;
++        const auto size = static_cast<std::uint64_t>(bytes.size());
++        std::lock_guard lock(mutex_);
++        auto value = std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes));
++        const auto existing = entries_.find(key);
++        if (existing != entries_.end()) {
++            used_ -= existing->second.size;
++            existing->second = Entry{std::move(value), size};
++            used_ += size;
++            Evict();
++            return true;
++        }
++        entries_.emplace(key, Entry{std::move(value), size});
++        order_.push_back(key);
++        used_ += size;
++        Evict();
++        return true;
++    }
++
+     Bytes Get(const std::uint64_t key) const {
+         std::lock_guard lock(mutex_);
+         const auto it = entries_.find(key);
+diff --git a/FFF.Native/Shared/Ffmpeg/HttpMediaReader.cpp b/FFF.Native/Shared/Ffmpeg/HttpMediaReader.cpp
+index ca6560f..e4c7359 100644
+--- a/FFF.Native/Shared/Ffmpeg/HttpMediaReader.cpp
++++ b/FFF.Native/Shared/Ffmpeg/HttpMediaReader.cpp
+@@ -44,19 +44,24 @@ std::string WinHttpErrorText(DWORD error);
+ struct SharedHttpConnection final {
+     HINTERNET session = nullptr;
+     HINTERNET connect = nullptr;
++    // WinHTTP timeouts and the request handle are session-scoped. Readers that
++    // share an origin must not run one reader's short receive slice while
++    // another is waiting for headers, nor close a handle another reader is
++    // using. This recursive mutex serializes setup and reads per origin; it is
++    // intentionally not held by Abort(), which only needs the request mutex.
++    std::recursive_mutex ioMutex;
+ };
+ std::mutex SharedHttpMutex;
+ std::map<std::wstring, SharedHttpConnection> SharedHttpConnections;
+ 
+ bool AcquireSharedConnection(const std::wstring& host, const int port, const bool https,
+-    HINTERNET& session, HINTERNET& connect, std::string& error) noexcept {
++    SharedHttpConnection*& connection, std::string& error) noexcept {
+     const auto key = std::wstring(https ? L"https://" : L"http://") + host +
+         L":" + std::to_wstring(port);
+     std::lock_guard lock(SharedHttpMutex);
+     const auto it = SharedHttpConnections.find(key);
+     if (it != SharedHttpConnections.end()) {
+-        session = it->second.session;
+-        connect = it->second.connect;
++        connection = &it->second;
+         return true;
+     }
+     auto open = [] {
+@@ -82,9 +87,16 @@ bool AcquireSharedConnection(const std::wstring& host, const int port, const boo
+         WinHttpCloseHandle(newSession);
+         return false;
+     }
+-    SharedHttpConnections.emplace(key, SharedHttpConnection{newSession, newConnect});
+-    session = newSession;
+-    connect = newConnect;
++    auto [entry, created] = SharedHttpConnections.try_emplace(key);
++    if (!created) {
++        WinHttpCloseHandle(newConnect);
++        WinHttpCloseHandle(newSession);
++        connection = &entry->second;
++        return true;
++    }
++    entry->second.session = newSession;
++    entry->second.connect = newConnect;
++    connection = &entry->second;
+     return true;
+ }
+ 
+@@ -168,7 +180,7 @@ bool ParseLittleEndianNumber(const std::wstring& text, const std::size_t offset,
+ }
+ 
+ bool ParseContentRange(const std::wstring& text, std::int64_t& start,
+-    std::int64_t& total, bool& totalKnown) noexcept {
++    std::int64_t& end, std::int64_t& total, bool& totalKnown) noexcept {
+     const auto unit = text.find(L"bytes");
+     if (unit == std::wstring::npos) return false;
+     std::size_t cursor = unit + 5;
+@@ -178,7 +190,6 @@ bool ParseContentRange(const std::wstring& text, std::int64_t& start,
+     cursor = next;
+     if (cursor >= text.size() || text[cursor] != L'-') return false;
+     ++cursor;
+-    std::int64_t end = 0;
+     if (!ParseLittleEndianNumber(text, cursor, end, next)) return false;
+     cursor = next;
+     if (end < start) return false;
+@@ -227,6 +238,7 @@ DWORD QueryStatus(HINTERNET request) noexcept {
+ } // namespace
+ 
+ struct HttpMediaReader::Impl final {
++    SharedHttpConnection* connection = nullptr;
+     HINTERNET session = nullptr;
+     HINTERNET connect = nullptr;
+     HINTERNET request = nullptr;
+@@ -244,6 +256,13 @@ struct HttpMediaReader::Impl final {
+     std::uint64_t rangeBytes = 0;
+     bool rangeResponse = false;
+     DWORD lastError = 0;
++    DWORD httpStatus = 0;
++    bool retryableFailure = false;
++    // OpenEx's FFF3FPIoAllowReconnect flag. When false, transient 429/5xx and
++    // disconnected responses are surfaced after one attempt instead of being
++    // retried behind the caller's back.
++    bool allowReconnect = true;
++    DWORD retryAfterMs = 0;
+     std::uint64_t etagHash = 0;
+     std::uint32_t rttMs = 0;
+     std::uint64_t goodputBps = 0;
+@@ -257,14 +276,23 @@ struct HttpMediaReader::Impl final {
+         // would tear down the connection pool every time a 2 s HLS segment ends.
+     }
+ 
+-    void CloseRequest() noexcept {
+-        std::lock_guard lock(requestMutex);
++    void CloseRequestLocked() noexcept {
+         if (request != nullptr) {
+             WinHttpCloseHandle(request);
+             request = nullptr;
+         }
+     }
+ 
++    void CloseRequest() noexcept {
++        std::lock_guard lock(requestMutex);
++        CloseRequestLocked();
++    }
++
++    bool RequestOpen() const noexcept {
++        std::lock_guard lock(requestMutex);
++        return request != nullptr;
++    }
++
+     bool AuthenticateWithChallenge(std::string& error) noexcept {
+         if (user.empty()) return false;
+         DWORD supported = 0;
+@@ -303,10 +331,24 @@ struct HttpMediaReader::Impl final {
+     }
+ 
+     bool EnsureRequest(const std::int64_t offset, const DWORD timeoutMs,
+-        std::string& error) noexcept {
+-        CloseRequest();
++        std::string& error, const std::int64_t endOffset = -1) noexcept {
++        // Setup and reads share WinHTTP's session-wide timeouts. Hold the
++        // per-origin lock for the whole exchange so another reader cannot
++        // observe this request's shortened receive window or close its handle.
++        std::unique_lock<std::recursive_mutex> ioLock;
++        if (connection != nullptr)
++            ioLock = std::unique_lock<std::recursive_mutex>(connection->ioMutex);
++        std::unique_lock requestLock(requestMutex);
++        if (aborted.load(std::memory_order_acquire)) {
++            error = "HTTP request was cancelled.";
++            return false;
++        }
++        CloseRequestLocked();
+         requestStartedTick = GetTickCount64();
+         requestBytes = 0;
++        httpStatus = 0;
++        retryableFailure = false;
++        retryAfterMs = 0;
+         request = WinHttpOpenRequest(connect, L"GET", path.c_str(), nullptr,
+             WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+             https ? WINHTTP_FLAG_SECURE : 0);
+@@ -316,14 +358,21 @@ struct HttpMediaReader::Impl final {
+             return false;
+         }
+         const DWORD receive = timeoutMs == 0 ? DefaultReceiveTimeoutMs : timeoutMs;
+-        WinHttpSetTimeouts(session, static_cast<int>(DefaultConnectTimeoutMs),
+-            static_cast<int>(DefaultConnectTimeoutMs), static_cast<int>(receive),
++        // A 15 s connect cap made a 20 s-RTT origin unopenable even when the
++        // caller supplied a 60 s open deadline. The caller's budget is the
++        // authority here; the same value also bounds connect and send.
++        const DWORD connect = receive == 0 ? DefaultConnectTimeoutMs : receive;
++        WinHttpSetTimeouts(session, static_cast<int>(connect),
++            static_cast<int>(connect), static_cast<int>(receive),
+             static_cast<int>(receive));
+         if (!user.empty()) {
+             WinHttpSetCredentials(request, WINHTTP_AUTH_TARGET_SERVER,
+                 WINHTTP_AUTH_SCHEME_BASIC, user.c_str(), password.c_str(), nullptr);
+         }
+-        const std::wstring range = L"Range: bytes=" + std::to_wstring(offset) + L"-\r\n";
++        std::wstring range = L"Range: bytes=" + std::to_wstring(offset);
++        if (endOffset >= offset) range += L"-" + std::to_wstring(endOffset);
++        else range += L"-";
++        range += L"\r\n";
+         WinHttpAddRequestHeaders(request, range.c_str(), static_cast<DWORD>(-1L),
+             WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
+         WinHttpAddRequestHeaders(request, L"Accept-Encoding: identity\r\n",
+@@ -340,11 +389,23 @@ struct HttpMediaReader::Impl final {
+             WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) {
+             lastError = GetLastError();
+             error = "HTTP request failed: " + WinHttpErrorText(lastError);
++            CloseRequestLocked();
++            return false;
++        }
++        if (aborted.load(std::memory_order_acquire)) {
++            error = "HTTP request was cancelled.";
++            CloseRequestLocked();
+             return false;
+         }
+         if (!WinHttpReceiveResponse(request, nullptr)) {
+             lastError = GetLastError();
+             error = "HTTP response failed: " + WinHttpErrorText(lastError);
++            CloseRequestLocked();
++            return false;
++        }
++        if (aborted.load(std::memory_order_acquire)) {
++            error = "HTTP request was cancelled.";
++            CloseRequestLocked();
+             return false;
+         }
+         const auto headerLatency = GetTickCount64() - requestStartedTick;
+@@ -362,23 +423,41 @@ struct HttpMediaReader::Impl final {
+         }
+         if (status == 401 || status == 403) {
+             error = "HTTP authentication is required.";
++            CloseRequestLocked();
+             return false;
+         }
+         if (status == 404 || status == 410) {
+             error = status == 404 ? "HTTP resource was not found."
+                                   : "HTTP resource is gone.";
++            CloseRequestLocked();
+             return false;
+         }
+-        if (status == 429) {
+-            error = "HTTP resource is rate limited.";
+-            return false;
+-        }
+-        if (status >= 500) {
+-            error = "HTTP server returned status " + std::to_string(status) + ".";
++        httpStatus = status;
++        if (status == 429 || status >= 500) {
++            // 429/5xx are origin-side transient conditions. Keep the status so
++            // the AVIO layer can return EAGAIN and let the pump back off instead
++            // of turning the response into EOF or a permanent read failure.
++            retryableFailure = true;
++            const std::wstring retryAfter = QueryHeader(request,
++                WINHTTP_QUERY_CUSTOM, L"Retry-After");
++            if (!retryAfter.empty()) {
++                wchar_t* end = nullptr;
++                const auto seconds = wcstoul(retryAfter.c_str(), &end, 10);
++                if (end != retryAfter.c_str() && *end == L'\0')
++                    retryAfterMs = static_cast<DWORD>(
++                        std::min<std::uint64_t>(seconds, 60) * 1000);
++            }
++            error = "HTTP resource is temporarily unavailable (status " +
++                std::to_string(status) + ").";
++            // The error body must not be read as media: the next Read() would
++            // otherwise skip setup (same offset, handle still open) and consume
++            // the 429 page as if it were video data.
++            CloseRequestLocked();
+             return false;
+         }
+         if (status != 200 && status != 206) {
+             error = "HTTP server returned unsupported status " + std::to_string(status) + ".";
++            CloseRequestLocked();
+             return false;
+         }
+         rangeResponse = status == 206;
+@@ -391,26 +470,36 @@ struct HttpMediaReader::Impl final {
+                 std::fwprintf(stderr, L"[http] status=206 range=[%ls] len=%zu\n",
+                     contentRange.c_str(), contentRange.size());
+             std::int64_t responseStart = 0;
++            std::int64_t responseEnd = -1;
+             std::int64_t total = -1;
+             bool totalKnown = false;
+-            if (!ParseContentRange(contentRange, responseStart, total, totalKnown)) {
++            if (!ParseContentRange(contentRange, responseStart, responseEnd, total, totalKnown)) {
+                 error = "HTTP Content-Range is malformed.";
++                CloseRequestLocked();
+                 return false;
+             }
+             if (responseStart != offset) {
+                 error = "HTTP Content-Range does not match the requested offset.";
++                CloseRequestLocked();
+                 return false;
+             }
++            // Content-Length is optional on a 206 (chunked/HTTP2 origins often
++            // omit it). The authoritative body length is the Content-Range end;
++            // deriving rangeBytes here keeps the ledger's continuation rule
++            // valid instead of treating every subsequent read as a foreign range.
++            rangeBytes = static_cast<std::uint64_t>(responseEnd - responseStart + 1);
+             if (totalKnown) {
+                 if (!sizeKnown) size = total;
+                 else if (size != total) {
+                     error = "HTTP media size changed during the session.";
++                    CloseRequestLocked();
+                     return false;
+                 }
+                 sizeKnown = true;
+             }
+         } else if (offset != 0) {
+             error = "HTTP server does not support Range requests.";
++            CloseRequestLocked();
+             return false;
+         }
+         const std::wstring length = QueryHeader(request,
+@@ -418,10 +507,18 @@ struct HttpMediaReader::Impl final {
+         std::int64_t parsedLength = 0;
+         std::size_t consumed = 0;
+         if (ParseLittleEndianNumber(length, 0, parsedLength, consumed) && parsedLength >= 0) {
+-            rangeBytes = static_cast<std::uint64_t>(parsedLength);
+             if (!rangeResponse) {
++                rangeBytes = static_cast<std::uint64_t>(parsedLength);
+                 size = parsedLength;
+                 sizeKnown = true;
++            } else if (rangeBytes != 0 &&
++                static_cast<std::uint64_t>(parsedLength) != rangeBytes) {
++                // A 206 whose Content-Length disagrees with its Content-Range is
++                // internally inconsistent; handing it to the ledger would turn a
++                // server bug into a misleading truncation/EOF later.
++                error = "HTTP Content-Length disagrees with Content-Range.";
++                CloseRequestLocked();
++                return false;
+             }
+         }
+         const std::wstring etag = QueryHeader(request, WINHTTP_QUERY_ETAG, nullptr);
+@@ -433,10 +530,16 @@ struct HttpMediaReader::Impl final {
+             }
+             if (etagHash != 0 && hash != etagHash) {
+                 error = "HTTP ETag changed during the session.";
++                CloseRequestLocked();
+                 return false;
+             }
+             etagHash = hash;
+         }
++        if (aborted.load(std::memory_order_acquire)) {
++            error = "HTTP request was cancelled.";
++            CloseRequestLocked();
++            return false;
++        }
+         ledger.ResetSource(HttpSourceEpoch, size, etagHash);
+         ledger.ResetExpectedOffset(offset);
+         return true;
+@@ -448,7 +551,8 @@ HttpMediaReader::~HttpMediaReader() = default;
+ 
+ std::unique_ptr<HttpMediaReader> HttpMediaReader::Open(const std::string& urlUtf8,
+     const ULONGLONG deadlineTick, const AVIOInterruptCB* interrupt,
+-    std::string& error, const DWORD responseTimeoutMs) noexcept {
++    std::string& error, const DWORD responseTimeoutMs,
++    const bool allowReconnect) noexcept {
+     try {
+         if (interrupt != nullptr && interrupt->callback != nullptr &&
+             interrupt->callback(interrupt->opaque) != 0) {
+@@ -516,19 +620,56 @@ std::unique_ptr<HttpMediaReader> HttpMediaReader::Open(const std::string& urlUtf
+ 
+         auto reader = std::make_unique<HttpMediaReader>();
+         auto& impl = *reader->impl_;
++        impl.allowReconnect = allowReconnect;
+         impl.https = https;
+         impl.path = std::move(path);
+         impl.user = std::move(user);
+         impl.password = std::move(password);
+-        if (!AcquireSharedConnection(host, port, https, impl.session, impl.connect, error))
++        if (!AcquireSharedConnection(host, port, https, impl.connection, error))
+             return nullptr;
++        impl.session = impl.connection->session;
++        impl.connect = impl.connection->connect;
++        const auto nowTick = GetTickCount64();
++        const auto remainingTick = deadlineTick > nowTick ? deadlineTick - nowTick : 1;
+         const DWORD baseTimeout = responseTimeoutMs == 0
+-            ? DefaultConnectTimeoutMs : responseTimeoutMs;
++            ? (deadlineTick == 0 ? DefaultConnectTimeoutMs
++                                 : static_cast<DWORD>((std::min<ULONGLONG>)(60000,
++                                       remainingTick)))
++            : responseTimeoutMs;
+         const DWORD timeout = deadlineTick == 0 ? baseTimeout
+-            : static_cast<DWORD>((std::min<ULONGLONG>)(
+-                deadlineTick - GetTickCount64(), baseTimeout));
+-        if (!impl.EnsureRequest(0, timeout == 0 ? baseTimeout : timeout, error))
+-            return nullptr;
++            : static_cast<DWORD>((std::min<ULONGLONG>)(remainingTick, baseTimeout));
++        const auto openDeadline = deadlineTick != 0
++            ? deadlineTick : GetTickCount64() + timeout;
++        int retryAttempt = 0;
++        for (;;) {
++            const auto attemptStart = GetTickCount64();
++            if (attemptStart >= openDeadline) {
++                error = "HTTP media open deadline expired.";
++                return nullptr;
++            }
++            const auto attemptTimeout = static_cast<DWORD>(std::min<ULONGLONG>(
++                openDeadline - attemptStart, timeout == 0 ? baseTimeout : timeout));
++            if (impl.EnsureRequest(0, attemptTimeout, error)) break;
++            if (!impl.retryableFailure || !allowReconnect ||
++                impl.aborted.load(std::memory_order_acquire))
++                return nullptr;
++            DWORD waitMs = impl.retryAfterMs != 0 ? impl.retryAfterMs
++                : std::min<DWORD>(250u << std::min(retryAttempt, 3), 2000u);
++            if (interrupt != nullptr && interrupt->callback != nullptr &&
++                interrupt->callback(interrupt->opaque) != 0) {
++                error = "HTTP media open was cancelled.";
++                return nullptr;
++            }
++            const auto now = GetTickCount64();
++            const auto waitBudget = openDeadline > now ? openDeadline - now : 0;
++            waitMs = static_cast<DWORD>(std::min<ULONGLONG>(waitMs, waitBudget));
++            if (waitMs == 0) {
++                error = "HTTP media open deadline expired while retrying.";
++                return nullptr;
++            }
++            std::this_thread::sleep_for(std::chrono::milliseconds(waitMs));
++            ++retryAttempt;
++        }
+         impl.position = 0;
+         impl.eof = false;
+         return reader;
+@@ -546,11 +687,22 @@ int HttpMediaReader::Read(std::uint8_t* buffer, const int bufferSize,
+     if (interrupt.callback != nullptr && interrupt.callback(interrupt.opaque) != 0)
+         return AVERROR_EXIT;
+     if (impl_->eof) return AVERROR_EOF;
+-    if (impl_->request == nullptr || position != impl_->position) {
++    // Session timeouts below are process-wide for this origin. Serialize reads
++    // with request setup on the same shared connection; otherwise one reader's
++    // 200 ms wake-up slice becomes another reader's header timeout.
++    std::unique_lock<std::recursive_mutex> ioLock;
++    if (impl_->connection != nullptr)
++        ioLock = std::unique_lock<std::recursive_mutex>(impl_->connection->ioMutex);
++    if (!impl_->RequestOpen() || position != impl_->position) {
+         std::string error;
+         if (!impl_->EnsureRequest(position, timeoutMs, error)) {
+-            impl_->lastError = ERROR_INVALID_STATE;
+-            return impl_->aborted.load(std::memory_order_acquire) ? AVERROR_EXIT : AVERROR(EIO);
++            impl_->lastError = impl_->retryableFailure
++                ? ERROR_WINHTTP_TIMEOUT : ERROR_INVALID_STATE;
++            if (impl_->aborted.load(std::memory_order_acquire)) return AVERROR_EXIT;
++            // Short 206 bodies and 429/5xx are retryable. Returning EAGAIN keeps
++            // the read cursor where it is and lets the input pump back off
++            // instead of surfacing an origin hiccup as a terminal read failure.
++            return impl_->retryableFailure ? AVERROR(EAGAIN) : AVERROR(EIO);
+         }
+         // EnsureRequest reset the ledger to `position`; keep the reader cursor
+         // in the same coordinate system or the next read would be issued from
+@@ -567,8 +719,8 @@ int HttpMediaReader::Read(std::uint8_t* buffer, const int bufferSize,
+     // per-request WINHTTP_OPTION_RECEIVE_TIMEOUT is not honored by all WinHTTP
+     // versions for synchronous reads.
+     const DWORD sliceMs = std::min<DWORD>(receive, 200);
+-    WinHttpSetTimeouts(impl_->session, static_cast<int>(DefaultConnectTimeoutMs),
+-        static_cast<int>(DefaultConnectTimeoutMs), static_cast<int>(sliceMs),
++    WinHttpSetTimeouts(impl_->session, static_cast<int>(receive),
++        static_cast<int>(receive), static_cast<int>(sliceMs),
+         static_cast<int>(sliceMs));
+     const auto readDeadline = GetTickCount64() + receive;
+     DWORD bytesRead = 0;
+@@ -597,16 +749,27 @@ int HttpMediaReader::Read(std::uint8_t* buffer, const int bufferSize,
+             break;
+         }
+     }
+-    WinHttpSetTimeouts(impl_->session, static_cast<int>(DefaultConnectTimeoutMs),
+-        static_cast<int>(DefaultConnectTimeoutMs), static_cast<int>(receive),
++    WinHttpSetTimeouts(impl_->session, static_cast<int>(receive),
++        static_cast<int>(receive), static_cast<int>(receive),
+         static_cast<int>(receive));
+     if (!readDone) {
+         if (impl_->aborted.load(std::memory_order_acquire)) return AVERROR_EXIT;
+         impl_->lastError = readError;
++        // A timed-out or failed response is not reusable. Drop it so the next
++        // Read() issues a fresh Range from the unchanged logical cursor.
++        impl_->CloseRequest();
+         return readError == ERROR_WINHTTP_TIMEOUT ? AVERROR(ETIMEDOUT) : AVERROR(EIO);
+     }
+     if (impl_->aborted.load(std::memory_order_acquire)) return AVERROR_EXIT;
+ 
++    if (impl_->retryableFailure) {
++        // 429/5xx is an origin hiccup even if it carried an error body. Do not
++        // hand that body to the demuxer or let the ledger classify it as EOF.
++        impl_->lastError = ERROR_WINHTTP_TIMEOUT;
++        impl_->CloseRequest();
++        return AVERROR(EAGAIN);
++    }
++
+     if (bytesRead == 0) {
+         // A 206 can be a deliberately short but internally consistent range:
+         // every byte its Content-Range promised has arrived, yet the resource
+@@ -617,6 +780,9 @@ int HttpMediaReader::Read(std::uint8_t* buffer, const int bufferSize,
+             position < impl_->size &&
+             position == impl_->rangeStart + static_cast<std::int64_t>(impl_->rangeBytes)) {
+             impl_->lastError = ERROR_MORE_DATA;
++            // The 206 response is complete. Drop it now; leaving it open makes
++            // every retry read zero bytes from the exhausted body forever.
++            impl_->CloseRequest();
+             return AVERROR(EAGAIN);
+         }
+         // At a validated end the logical cursor is size, not the start of the
+@@ -631,6 +797,7 @@ int HttpMediaReader::Read(std::uint8_t* buffer, const int bufferSize,
+                     static_cast<long long>(position),
+                     static_cast<long long>(impl_->size));
+             impl_->lastError = ERROR_INVALID_DATA;
++            impl_->CloseRequest();
+             return AVERROR(EIO);
+         }
+         impl_->eof = true;
+@@ -647,6 +814,7 @@ int HttpMediaReader::Read(std::uint8_t* buffer, const int bufferSize,
+                 static_cast<unsigned long long>(bytesRead),
+                 static_cast<unsigned long long>(impl_->rangeBytes));
+         impl_->lastError = ERROR_INVALID_DATA;
++        impl_->CloseRequest();
+         return AVERROR(EIO);
+     }
+     impl_->position += bytesRead;
+@@ -662,6 +830,96 @@ int HttpMediaReader::Read(std::uint8_t* buffer, const int bufferSize,
+     return static_cast<int>(bytesRead);
+ }
+ 
++bool HttpMediaReader::ReadAtExact(const std::int64_t offset, std::uint8_t* buffer,
++    const int bufferSize, const DWORD timeoutMs, const AVIOInterruptCB& interrupt,
++    std::string& error) noexcept {
++    if (impl_ == nullptr || buffer == nullptr || bufferSize <= 0 || offset < 0) {
++        error = "Invalid bounded HTTP read.";
++        return false;
++    }
++    if (impl_->aborted.load(std::memory_order_acquire)) {
++        error = "HTTP bounded read was cancelled.";
++        return false;
++    }
++    if (interrupt.callback != nullptr && interrupt.callback(interrupt.opaque) != 0) {
++        error = "HTTP bounded read was cancelled.";
++        return false;
++    }
++    const auto endOffset = offset + static_cast<std::int64_t>(bufferSize) - 1;
++    const DWORD receive = timeoutMs == 0 ? DefaultReceiveTimeoutMs : timeoutMs;
++    const auto deadline = GetTickCount64() + receive;
++    int total = 0;
++    int retryAttempt = 0;
++    for (;;) {
++        if (impl_->aborted.load(std::memory_order_acquire)) {
++            error = "HTTP bounded read was cancelled.";
++            return false;
++        }
++        if (interrupt.callback != nullptr && interrupt.callback(interrupt.opaque) != 0) {
++            error = "HTTP bounded read was cancelled.";
++            return false;
++        }
++        const auto now = GetTickCount64();
++        if (now >= deadline) {
++            error = impl_->retryableFailure
++                ? "HTTP bounded read was temporarily unavailable."
++                : "HTTP bounded read ended before the requested range was complete.";
++            return false;
++        }
++        if (!impl_->RequestOpen() || impl_->position != offset + total) {
++            std::string requestError;
++            const auto attemptTimeout = static_cast<DWORD>(std::min<ULONGLONG>(
++                receive, deadline - now));
++            if (!impl_->EnsureRequest(offset + total, attemptTimeout, requestError, endOffset)) {
++                impl_->lastError = impl_->retryableFailure
++                    ? ERROR_WINHTTP_TIMEOUT : ERROR_INVALID_STATE;
++                if (impl_->aborted.load(std::memory_order_acquire)) {
++                    error = "HTTP bounded read was cancelled.";
++                    return false;
++                }
++                if (impl_->retryableFailure && impl_->allowReconnect &&
++                    GetTickCount64() < deadline) {
++                    // 429/5xx is an origin hiccup, not a truncated body. Keep
++                    // the exact range pending until the caller's deadline.
++                    const auto wait = impl_->retryAfterMs != 0
++                        ? std::min<DWORD>(impl_->retryAfterMs, 2000)
++                        : std::min<DWORD>(10u << std::min(retryAttempt, 4), 160u);
++                    ++retryAttempt;
++                    const auto remaining = deadline > GetTickCount64()
++                        ? deadline - GetTickCount64() : 0;
++                    if (wait != 0 && remaining != 0)
++                        Sleep(static_cast<DWORD>(std::min<ULONGLONG>(wait, remaining)));
++                    continue;
++                }
++                error = requestError;
++                return false;
++            }
++            impl_->position = offset + total;
++            impl_->eof = false;
++        }
++        const auto read = Read(buffer + total, bufferSize - total, receive,
++            interrupt, offset + total);
++        if (read > 0) {
++            total += read;
++            if (total == bufferSize) return true;
++            continue;
++        }
++        if (read == AVERROR(EAGAIN) && GetTickCount64() < deadline &&
++            (!impl_->retryableFailure || impl_->allowReconnect) &&
++            !impl_->aborted.load(std::memory_order_acquire)) {
++            // A short 206 or a transient 429/5xx is retryable. Drop the response
++            // and ask for the remaining slice with an explicit end.
++            impl_->CloseRequest();
++            Sleep(10);
++            continue;
++        }
++        error = impl_->retryableFailure
++            ? "HTTP bounded read was temporarily unavailable."
++            : "HTTP bounded read ended before the requested range was complete.";
++        return false;
++    }
++}
++
+ bool HttpMediaReader::Seek(const std::int64_t target, const DWORD timeoutMs,
+     const AVIOInterruptCB& interrupt, std::string& error) noexcept {
+     if (impl_ == nullptr) return false;
+@@ -688,7 +946,36 @@ bool HttpMediaReader::Seek(const std::int64_t target, const DWORD timeoutMs,
+         impl_->ledger.ResetExpectedOffset(static_cast<std::uint64_t>(target));
+         return true;
+     }
+-    if (!impl_->EnsureRequest(target, timeoutMs, error)) return false;
++    const auto receive = timeoutMs == 0 ? DefaultReceiveTimeoutMs : timeoutMs;
++    const auto deadline = GetTickCount64() + receive;
++    int retryAttempt = 0;
++    for (;;) {
++        const auto now = GetTickCount64();
++        if (now >= deadline) {
++            impl_->lastError = ERROR_WINHTTP_TIMEOUT;
++            error = "HTTP seek deadline expired.";
++            return false;
++        }
++        const auto attemptTimeout = static_cast<DWORD>(std::min<ULONGLONG>(
++            receive, deadline - now));
++        if (impl_->EnsureRequest(target, attemptTimeout, error)) break;
++        if (!impl_->retryableFailure || !impl_->allowReconnect ||
++            impl_->aborted.load(std::memory_order_acquire)) {
++            impl_->lastError = impl_->retryableFailure
++                ? ERROR_WINHTTP_TIMEOUT : ERROR_INVALID_STATE;
++            return false;
++        }
++        // A seek is a bounded operation too: retry 429/5xx within the caller's
++        // deadline instead of surfacing an origin hiccup as a failed seek.
++        const auto wait = impl_->retryAfterMs != 0
++            ? std::min<DWORD>(impl_->retryAfterMs, 2000)
++            : std::min<DWORD>(10u << std::min(retryAttempt, 4), 160u);
++        ++retryAttempt;
++        const auto remaining = deadline > GetTickCount64()
++            ? deadline - GetTickCount64() : 0;
++        if (wait != 0 && remaining != 0)
++            Sleep(static_cast<DWORD>(std::min<ULONGLONG>(wait, remaining)));
++    }
+     impl_->position = target;
+     impl_->eof = false;
+     return true;
+@@ -717,6 +1004,10 @@ std::int64_t HttpMediaReader::Position() const noexcept { return impl_ ? impl_->
+ bool HttpMediaReader::Seekable() const noexcept { return impl_ && impl_->rangeResponse; }
+ bool HttpMediaReader::SizeKnown() const noexcept { return impl_ && impl_->sizeKnown; }
+ DWORD HttpMediaReader::LastError() const noexcept { return impl_ ? impl_->lastError : 0; }
++DWORD HttpMediaReader::LastHttpStatus() const noexcept { return impl_ ? impl_->httpStatus : 0; }
++bool HttpMediaReader::RetryableFailure() const noexcept {
++    return impl_ && impl_->retryableFailure;
++}
+ bool HttpMediaReader::IsEof() const noexcept { return impl_ && impl_->eof; }
+ std::uint32_t HttpMediaReader::RttMs() const noexcept { return impl_ ? impl_->rttMs : 0; }
+ std::uint64_t HttpMediaReader::GoodputBps() const noexcept {
+diff --git a/FFF.Native/Shared/Ffmpeg/HttpMediaReader.h b/FFF.Native/Shared/Ffmpeg/HttpMediaReader.h
+index 4c2acb4..4331d49 100644
+--- a/FFF.Native/Shared/Ffmpeg/HttpMediaReader.h
++++ b/FFF.Native/Shared/Ffmpeg/HttpMediaReader.h
+@@ -26,7 +26,8 @@ public:
+ 
+     static std::unique_ptr<HttpMediaReader> Open(const std::string& urlUtf8,
+         ULONGLONG deadlineTick, const AVIOInterruptCB* interrupt,
+-        std::string& error, DWORD responseTimeoutMs = 0) noexcept;
++        std::string& error, DWORD responseTimeoutMs = 0,
++        bool allowReconnect = true) noexcept;
+ 
+     // `position` is the session's logical read cursor. Returns >= 0 on success,
+     // AVERROR_EOF at a validated end, AVERROR(ETIMEDOUT) on a retryable
+@@ -37,6 +38,12 @@ public:
+     bool Seek(std::int64_t target, DWORD timeoutMs, const AVIOInterruptCB& interrupt,
+         std::string& error) noexcept;
+ 
++    // Read exactly one bounded range. Unlike Read(), this sends
++    // `Range: bytes=start-end`; it is the preview path's guarantee that a
++    // keyframe fetch cannot keep the tail of the file in flight.
++    bool ReadAtExact(std::int64_t offset, std::uint8_t* buffer, int bufferSize,
++        DWORD timeoutMs, const AVIOInterruptCB& interrupt, std::string& error) noexcept;
++
+     // P2 cancellation: abort a WinHTTP read that is currently blocked in
+     // WinHttpReadData. Safe to call from the session worker while the input
+     // thread owns the reader; subsequent Read/Seek calls return AVERROR_EXIT.
+@@ -53,6 +60,10 @@ public:
+     bool IsEof() const noexcept;
+     std::uint32_t RttMs() const noexcept;
+     std::uint64_t GoodputBps() const noexcept;
++    // Last HTTP status and whether it is a transient origin condition
++    // (429/5xx). A retryable status must not be reported as EOF.
++    DWORD LastHttpStatus() const noexcept;
++    bool RetryableFailure() const noexcept;
+ 
+ private:
+     struct Impl;
+diff --git a/FFF.Native/Shared/Ffmpeg/SharedFileInput.cpp b/FFF.Native/Shared/Ffmpeg/SharedFileInput.cpp
+index 4a3b540..16daea7 100644
+--- a/FFF.Native/Shared/Ffmpeg/SharedFileInput.cpp
++++ b/FFF.Native/Shared/Ffmpeg/SharedFileInput.cpp
+@@ -88,9 +88,9 @@ std::mutex ManifestCacheMutex;
+ std::unordered_map<std::string, ManifestCacheEntry> ManifestCache;
+ 
+ bool FetchManifestBytes(const std::string& url, std::vector<std::uint8_t>& bytes,
+-    std::uint32_t& rttMs, std::string& error) noexcept {
++    std::uint32_t& rttMs, std::string& error, const bool allowReconnect) noexcept {
+     auto reader = HttpMediaReader::Open(url, GetTickCount64() + 120000, nullptr,
+-        error, 120000);
++        error, 120000, allowReconnect);
+     if (reader == nullptr) return false;
+     const auto size = reader->Size();
+     if (size > 0 && size > static_cast<std::int64_t>(MaxManifestPrefetchBytes)) {
+@@ -138,7 +138,7 @@ bool TakeCachedManifest(const std::string& url, std::vector<std::uint8_t>& bytes
+ }
+ 
+ bool SharedFileInput::PrefetchHttpManifest(const char* urlUtf8,
+-    std::string& error) noexcept {
++    std::string& error, const bool allowReconnect) noexcept {
+     if (!IsHttpUrl(urlUtf8)) {
+         error = "The manifest URL is not HTTP.";
+         return false;
+@@ -153,7 +153,7 @@ bool SharedFileInput::PrefetchHttpManifest(const char* urlUtf8,
+     }
+     std::vector<std::uint8_t> bytes;
+     std::uint32_t rttMs = 0;
+-    if (!FetchManifestBytes(url, bytes, rttMs, error)) return false;
++    if (!FetchManifestBytes(url, bytes, rttMs, error, allowReconnect)) return false;
+     {
+         std::lock_guard lock(ManifestCacheMutex);
+         // Five minutes, not seconds: on a 30 s-RTT link the first segment fetch
+@@ -189,7 +189,7 @@ constexpr int AvioBufferSize = 64 * 1024;
+ constexpr DWORD IoPollIntervalMs = 50;
+ constexpr DWORD CancelGraceMs = 250;
+ constexpr DWORD OpenRetryDelayMs = 250;
+-constexpr DWORD NetworkOpenTimeoutMs = 15000;
++constexpr DWORD NetworkOpenTimeoutMs = 60000;
+ 
+ // A cancellation that cannot observe completion within CancelGraceMs hands
+ // the request to this list. The request owns its OVERLAPPED and staging
+@@ -586,12 +586,13 @@ void SharedFileInput::ClearAbort() noexcept {
+ }
+ 
+ AVIOContext* SharedFileInput::OpenNestedIo(void* owner, const char* urlUtf8,
+-    const AVIOInterruptCB& interrupt, std::string& error) noexcept {
++    const AVIOInterruptCB& interrupt, std::string& error,
++    const bool allowReconnect) noexcept {
+     if (owner == nullptr || urlUtf8 == nullptr || *urlUtf8 == '\0') {
+         error = "The nested media URL is empty.";
+         return nullptr;
+     }
+-    auto input = Open(urlUtf8, error, 0, false, &interrupt);
++    auto input = Open(urlUtf8, error, 0, false, &interrupt, allowReconnect);
+     if (input == nullptr) return nullptr;
+     auto* context = input->Context();
+     if (context == nullptr) {
+@@ -670,7 +671,7 @@ bool SharedFileInput::IsUnwrittenBlock(const std::uint8_t* buffer,
+ 
+ std::unique_ptr<SharedFileInput> SharedFileInput::Open(const char* pathUtf8,
+     std::string& error, const ULONGLONG deadlineTick, const bool probe,
+-    const AVIOInterruptCB* interrupt) noexcept {
++    const AVIOInterruptCB* interrupt, const bool allowReconnect) noexcept {
+     try {
+         const auto path = FFFText::FromUtf8(pathUtf8);
+         if (path.empty()) {
+@@ -685,6 +686,7 @@ std::unique_ptr<SharedFileInput> SharedFileInput::Open(const char* pathUtf8,
+         }
+         auto input = std::make_unique<SharedFileInput>();
+         if (interrupt != nullptr) input->interrupt_ = *interrupt;
++        input->allowHttpReconnect_ = allowReconnect;
+         input->path_ = path;
+         const bool http = HasHttpScheme(path);
+         if (http) {
+@@ -700,8 +702,13 @@ std::unique_ptr<SharedFileInput> SharedFileInput::Open(const char* pathUtf8,
+                     return memory;
+                 }
+             }
++            const auto now = GetTickCount64();
++            const DWORD openResponseBudget = deadlineTick != 0 && deadlineTick > now
++                ? static_cast<DWORD>((std::min<ULONGLONG>)(deadlineTick - now, 60000))
++                : 0;
+             input->http_ = HttpMediaReader::Open(pathUtf8, deadlineTick,
+-                interrupt != nullptr ? interrupt : &input->interrupt_, error);
++                interrupt != nullptr ? interrupt : &input->interrupt_, error,
++                openResponseBudget, allowReconnect);
+             if (input->http_ == nullptr) return nullptr;
+             input->network_ = true;
+             input->size_ = input->http_->Size();
+@@ -938,7 +945,9 @@ int SharedFileInput::Read(void* opaque, std::uint8_t* buffer,
+     if (Interrupted(input->interrupt_)) return AVERROR_EXIT;
+     if (input->http_ != nullptr) {
+         int result = AVERROR(EIO);
+-        for (int attempt = 0; attempt <= SharedFileInput::NetworkReadRetryCount; ++attempt) {
++        const int maxAttempts = input->allowHttpReconnect_
++            ? SharedFileInput::NetworkReadRetryCount : 0;
++        for (int attempt = 0; attempt <= maxAttempts; ++attempt) {
+             if (Interrupted(input->interrupt_)) return AVERROR_EXIT;
+             result = input->http_->Read(buffer, bufferSize,
+                 input->HttpReadTimeoutMs(bufferSize), input->interrupt_,
+@@ -955,7 +964,7 @@ int SharedFileInput::Read(void* opaque, std::uint8_t* buffer,
+                 return result;
+             }
+             if (result == AVERROR_EXIT || result == AVERROR_EOF) return result;
+-            if (attempt == SharedFileInput::NetworkReadRetryCount) return result;
++            if (attempt == maxAttempts) return result;
+             if (!IsTransientNetworkError(input->lastError_)) return result;
+             std::string seekError;
+             if (!input->http_->Seek(input->position_,
+@@ -1086,6 +1095,16 @@ bool SharedFileInput::HttpSeekable() const noexcept {
+     return http_ == nullptr || http_->Seekable();
+ }
+ 
++bool SharedFileInput::ReadAtExact(const std::int64_t offset, std::uint8_t* buffer,
++    const int bufferSize, std::string& error) noexcept {
++    if (http_ == nullptr || buffer == nullptr || bufferSize <= 0 || offset < 0) {
++        error = "Bounded read requires an HTTP source.";
++        return false;
++    }
++    return http_->ReadAtExact(offset, buffer, bufferSize, httpReadTimeoutMs_,
++        interrupt_, error);
++}
++
+ std::uint32_t SharedFileInput::NetworkRttMs() const noexcept {
+     return http_ != nullptr ? http_->RttMs() : cachedRttMs_;
+ }
+diff --git a/FFF.Native/Shared/Ffmpeg/SharedFileInput.h b/FFF.Native/Shared/Ffmpeg/SharedFileInput.h
+index 0d933d8..80ec6ea 100644
+--- a/FFF.Native/Shared/Ffmpeg/SharedFileInput.h
++++ b/FFF.Native/Shared/Ffmpeg/SharedFileInput.h
+@@ -23,7 +23,8 @@ public:
+ 
+     static std::unique_ptr<SharedFileInput> Open(const char* pathUtf8,
+         std::string& error, ULONGLONG deadlineTick = 0,
+-        bool probe = false, const AVIOInterruptCB* interrupt = nullptr) noexcept;
++        bool probe = false, const AVIOInterruptCB* interrupt = nullptr,
++        bool allowReconnect = true) noexcept;
+ 
+     // Serves a copy of `data` instead of a file on disk, for the callers that
+     // have to hand FFmpeg bytes they had to repair first (see AvifIlocShim).
+@@ -32,12 +33,17 @@ public:
+     // P0-2: fetch a small HLS/DASH manifest once and let both the top-level
+     // open and FFmpeg's immediate nested reload use the same bytes. This
+     // removes one serial RTT from a high-latency manifest startup.
+-    static bool PrefetchHttpManifest(const char* urlUtf8, std::string& error) noexcept;
++    static bool PrefetchHttpManifest(const char* urlUtf8, std::string& error,
++        bool allowReconnect = true) noexcept;
+ 
+     AVIOContext* Context() const noexcept { return context_; }
+     bool HasWriter() const noexcept;
+     bool IsHttp() const noexcept { return http_ != nullptr || cachedNetwork_; }
+     bool HttpSeekable() const noexcept;
++    // Bounded HTTP read for the keyframe preview path. Local/memory inputs
++    // return false so the caller can keep using the AVIO buffer.
++    bool ReadAtExact(std::int64_t offset, std::uint8_t* buffer, int bufferSize,
++        std::string& error) noexcept;
+     // Last measured HTTP round-trip and goodput. Zero means not measured yet;
+     // the session treats zero as "use the declared bitrate only", never as a
+     // zero-latency link.
+@@ -65,7 +71,8 @@ public:
+     // session one abort path for the manifest, every segment, and every retry.
+     // The owner token is opaque to this layer; the session uses `this`.
+     static AVIOContext* OpenNestedIo(void* owner, const char* urlUtf8,
+-        const AVIOInterruptCB& interrupt, std::string& error) noexcept;
++        const AVIOInterruptCB& interrupt, std::string& error,
++        bool allowReconnect = true) noexcept;
+     static int CloseNestedIo(AVIOContext* context) noexcept;
+     static void AbortNestedIo(void* owner) noexcept;
+     static void ClearNestedAbortIo(void* owner) noexcept;
+@@ -73,7 +80,7 @@ public:
+ 
+ private:
+     static constexpr DWORD NetworkReadTimeoutMs = 8000;
+-    static constexpr DWORD NetworkOpenTimeoutMs = 15000;
++    static constexpr DWORD NetworkOpenTimeoutMs = 60000;
+     static constexpr DWORD NetworkSeekTimeoutMs = 3000;
+     static constexpr int NetworkReadRetryCount = 2;
+ 
+@@ -112,5 +119,6 @@ private:
+     DWORD httpReadTimeoutMs_ = 0;
+     DWORD httpSeekTimeoutMs_ = 0;
+     bool detectUnwrittenData_ = false;
++    bool allowHttpReconnect_ = true;
+     AVIOInterruptCB interrupt_{};
+ };
+diff --git a/FFF.Native/3FP/Core/PlayerSession.cpp b/FFF.Native/3FP/Core/PlayerSession.cpp
+--- a/FFF.Native/3FP/Core/PlayerSession.cpp
++++ b/FFF.Native/3FP/Core/PlayerSession.cpp
+@@ -5435,7 +5435,7 @@
+         ? static_cast<std::size_t>(vbrBudget_.packetForwardBytes)
+         : 12ull * 1024ull * 1024ull;
+     if (!inputPump_->Start(format_, queueBytes,
+-            [this] { return ProbeInterrupt(this); })) {
++            [this] { return ProbeInterrupt(this); }, networkInput_ || realtimeInput_)) {
+         inputPump_.reset();
+         return false;
+     }

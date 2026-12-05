@@ -168,9 +168,10 @@ void PlayerWindow::applyAppearance() {
     const QColor color(settings_->value("theme/background","#202124").toString());
     QFontDatabase::setApplicationFallbackFontFamilies(QChar::Script_Han,{settings_->value("theme/chineseFont","Microsoft YaHei UI").toString()});
     const auto latin=settings_->value("theme/latinFont","Comic Sans MS").toString();
-    QFont font(latin);font.setPointSizeF(9.75);qApp->setFont(font);setFont(font);
+    const auto scale=std::clamp(settings_->value("theme/fontScale",100).toInt(),80,150);
+    QFont font(latin);font.setPointSizeF(9.75*scale/100.0);qApp->setFont(font);setFont(font);
     auto style=property("playerBaseStyle").toString();if(color.isValid())style.replace("#202124",color.name());
-    auto family=latin;family.replace('\\',"\\\\").replace('"',"\\\"");setStyleSheet(style+QString("QWidget{font-family:\"%1\";font-size:9.75pt;}").arg(family));
+    auto family=latin;family.replace('\\',"\\\\").replace('"',"\\\"");setStyleSheet(style+QString("QWidget{font-family:\"%1\";font-size:%2pt;}").arg(family).arg(font.pointSizeF()));
     setWindowOpacity(std::clamp(settings_->value("theme/opacity",100).toInt(),10,100)/100.0);
     const auto chromeStyle=[](const QString &name){return QString("QWidget#%1,QWidget#%1 QWidget{background:transparent;color:#e8eaed;} QWidget#%1 QPushButton,QWidget#%1 QLabel[playerBadge=\"true\"],QWidget#%1 QLineEdit,QWidget#%1 QDoubleSpinBox{background:rgba(48,50,56,90);border:1px solid #70747b;} QWidget#%1 QLabel[playerBadge=\"true\"]{padding:3px;color:#c3c8d1;} QWidget#%1 QTreeWidget::item:selected{background:rgba(66,109,167,150);} QWidget#%1 QMenu{background:#292b30;}").arg(name);};
     controls_->setStyleSheet(chromeStyle("playerControls"));
@@ -178,12 +179,16 @@ void PlayerWindow::applyAppearance() {
     static_cast<PlayerChromePanel *>(controls_)->setTransparency(settings_->value("theme/bottomTransparency",0).toInt());
     static_cast<PlayerChromePanel *>(playlistPanel_)->setTransparency(settings_->value("theme/playlistTransparency",50).toInt());
     settings_->setValue("theme/bottomTransparency",std::clamp(settings_->value("theme/bottomTransparency",0).toInt(),0,100));settings_->setValue("theme/playlistTransparency",std::clamp(settings_->value("theme/playlistTransparency",50).toInt(),0,100));
+    if(auto *percent=controls_->findChild<QLineEdit *>("playerVolumePercent"))
+        percent->setFixedWidth(qMax(54,percent->fontMetrics().horizontalAdvance("200%")+12));
+    rate_->setFixedWidth(qMax(65,rate_->fontMetrics().horizontalAdvance("16.00×")+12));
+    frame_->setFixedWidth(qMax(65,frame_->fontMetrics().horizontalAdvance("0000000")+12));
     message_->ensurePolished();message_->setFixedHeight(message_->fontMetrics().height()+4);
     resolveParetoImage(*settings_);
     const auto skin=QDir(QFileInfo(settings_->fileName()).absolutePath()).filePath("themes.ini");
     applyPageTheme(pane_->findChild<QLabel*>("previewPlaceholder"),skin,"VSP-Main");
     for(auto *dialog:findChildren<QDialog *>()){dialog->setFont(font);if(dialog->objectName()=="playerSettings")applyPageTheme(dialog,skin,"VSP-Settings");}
-    for(QTreeWidgetItemIterator item(playlist_);*item;++item){auto itemFont=(*item)->font(0);itemFont.setFamilies(font.families());(*item)->setFont(0,itemFont);}
+    for(QTreeWidgetItemIterator item(playlist_);*item;++item){auto itemFont=(*item)->font(0);itemFont.setFamilies(font.families());itemFont.setPointSizeF(font.pointSizeF());(*item)->setFont(0,itemFont);}
 }
 bool PlayerWindow::saveConfiguration(const QString &path) {
     settings_->sync(); if(QFileInfo(path).absoluteFilePath()==QFileInfo(settings_->fileName()).absoluteFilePath()) return settings_->status()==QSettings::NoError;
@@ -286,6 +291,10 @@ void PlayerWindow::showSettings() {
     const auto skinPath=QDir(QFileInfo(settings_->fileName()).absolutePath()).filePath("themes.ini");applyPageTheme(&dialog,skinPath,"VSP-Settings");
     auto *theme=page();auto *skinButton=new QPushButton(tr("设置各页面背景、透明度和亮度…"),&dialog);skinButton->setObjectName("playerPageThemes");theme->addRow(skinButton);connect(skinButton,&QPushButton::clicked,&dialog,[&]{if(editPageThemes(&dialog,skinPath,{"VSP-Main","VSP-Settings"})){applyAppearance();applyPageTheme(&dialog,skinPath,"VSP-Settings");}});auto *chineseFont=new QFontComboBox(&dialog);chineseFont->setObjectName("playerChineseFont");chineseFont->setCurrentFont(QFont(settings_->value("theme/chineseFont","Microsoft YaHei UI").toString()));theme->addRow(tr("中文字体"),chineseFont);
     auto *latinFont=new QFontComboBox(&dialog);latinFont->setObjectName("playerLatinFont");latinFont->setCurrentFont(QFont(settings_->value("theme/latinFont","Comic Sans MS").toString()));theme->addRow(tr("西文字体"),latinFont);
+    auto *fontScale=new QSpinBox(&dialog);
+    fontScale->setObjectName("playerFontScale");fontScale->setRange(80,150);fontScale->setSingleStep(5);
+    fontScale->setSuffix(" %");fontScale->setValue(settings_->value("theme/fontScale",100).toInt());
+    theme->addRow(tr("界面字号"),fontScale);
     auto *background=new QPushButton(settings_->value("theme/background","#202124").toString(),&dialog);background->setObjectName("playerBackground");theme->addRow(tr("背景色"),background);connect(background,&QPushButton::clicked,&dialog,[&]{const auto color=QColorDialog::getColor(QColor(background->text()),&dialog);if(color.isValid())background->setText(color.name());});
     auto *opacity=new QSpinBox(&dialog);opacity->setObjectName("playerOpacity");opacity->setRange(10,100);opacity->setSuffix(" %");opacity->setValue(settings_->value("theme/opacity",100).toInt());theme->addRow(tr("窗口不透明度"),opacity);
     const auto transparency=[&](const QString &key,const QString &name,const QString &label){auto *value=new QSpinBox(&dialog);value->setObjectName(name);value->setRange(0,100);value->setSuffix(" %");value->setValue(settings_->value(key,50).toInt());value->setToolTip(tr("0% 为不透明，100% 为透明；按钮和文字保持可读。"));theme->addRow(label,value);return value;};
@@ -425,7 +434,12 @@ void PlayerWindow::showSettings() {
     connect(thumbnailsRemove,&QPushButton::clicked,&dialog,[&]{if(unregisterThumbnailProvider())QMessageBox::information(&dialog,tr("资源管理器缩略图"),tr("已恢复原缩略图处理器。"));else QMessageBox::warning(&dialog,tr("资源管理器缩略图"),tr("缩略图处理器注册失败。"));});
     auto *associationInfo=new QLabel(tr("注册到当前用户，无需管理员权限。Windows 最终默认程序由用户选择；取消选择会移除 VS Player 的打开方式入口，不改写其他程序的默认关联。"),&dialog);associationInfo->setWordWrap(true);associations->addRow(associationInfo);
     auto *subtitlePage=page();
-    auto *srtStyle=new QPushButton(tr("SRT 字幕样式设置…"),&dialog);srtStyle->setObjectName("playerSrtStyle");subtitlePage->addRow(srtStyle);connect(srtStyle,&QPushButton::clicked,this,&PlayerWindow::showSubtitleStyle);
+    auto *naturalPgs = new QCheckBox(tr("SUP 字幕自然融合"), &dialog);
+    naturalPgs->setObjectName("playerNaturalPgs");
+    naturalPgs->setChecked(settings_->value("subtitle/naturalPgs", true).toBool());
+    naturalPgs->setToolTip(tr("按视频显示尺寸缩放 SUP/PGS 字幕，保留半透明边缘并在画面内合成。"));
+    subtitlePage->addRow(naturalPgs);
+    auto *srtStyle=new QPushButton(tr("全局 SRT 字幕样式…"),&dialog);srtStyle->setObjectName("playerSrtStyle");subtitlePage->addRow(srtStyle);connect(srtStyle,&QPushButton::clicked,this,[this]{showSubtitleStyle(true);});
 #ifndef VSR_LITE_PLAYER
     auto *aiPackage=new QLineEdit(settings_->value("ai/package",QDir(QCoreApplication::applicationDirPath()).filePath("tools/ai-subtitles/ai-subtitles.json")).toString(),&dialog);aiPackage->setObjectName("playerAiPackage");subtitlePage->addRow(tr("AI 字幕扩展包目录"),aiPackage);
     auto *aiBrowse=new QPushButton(tr("选择 AI 字幕扩展包…"),&dialog);subtitlePage->addRow(aiBrowse);
@@ -511,6 +525,8 @@ void PlayerWindow::showSettings() {
         }
         for(int row=saved;row<previousCount;++row)settings_->remove(shortcutPrefix(row).chopped(1));
         settings_->setValue("shortcuts/rowCount",saved);
+        settings_->setValue("theme/fontScale",fontScale->value());
+        settings_->setValue("subtitle/naturalPgs", naturalPgs->isChecked());
         settings_->setValue("experimental/d3d12",d3d12->isChecked());settings_->setValue("experimental/oversize",oversize->isChecked());settings_->setValue("playback/rememberTracks",rememberTracks->isChecked());settings_->setValue("playback/thumbnails",thumbnails->isChecked());settings_->setValue("audio/renderer",audioRenderer->currentData());settings_->setValue("audio/endpoint",audioDevice->currentData());settings_->setValue("audio/exclusive",audioExclusive->isChecked());settings_->setValue("performance/bufferMiB",bufferMiB->value());settings_->setValue("decode/softwarePreScaleHeight",preScale->currentData());settings_->setValue("screenshot/path",screenshotPath->text().trimmed());settings_->setValue("basic/language",language->currentData());settings_->setValue("basic/autoplay",autoplay->isChecked());settings_->setValue("theme/chineseFont",chineseFont->currentFont().family());settings_->setValue("theme/latinFont",latinFont->currentFont().family());settings_->setValue("theme/background",background->text());settings_->setValue("theme/opacity",opacity->value());settings_->setValue("theme/bottomTransparency",100-bottomTransparency->value());settings_->setValue("theme/menuOpacity",menuOpacity->value());settings_->setValue("theme/playlistTransparency",playlistTransparency->value());settings_->setValue("playback/remember",remember->isChecked());settings_->setValue("playback/multithread",multithread->isChecked());settings_->setValue("playback/arrows",arrows->currentData());settings_->setValue("playback/ctrlSeconds",ctrl->value());settings_->setValue("playback/ctrlAltSeconds",ctrlAlt->value());settings_->setValue("cache/path",cacheMode->currentIndex()==0?QString():QFileInfo(cachePath->text()).absoluteFilePath());settings_->setValue("player/volume",volume->value());settings_->setValue("subtitle/visible",subtitles->isChecked());settings_->setValue("performance/predecode",predecode->isChecked());settings_->setValue("performance/frames",frames->value());settings_->setValue("performance/resizeBeforeEnhance",resizeFirst->isChecked());for(int n=0;n<4;++n)settings_->setValue("performance/"+keys[n],limits[n]->value());settings_->setValue("player/core",core->currentData());settings_->setValue("decode/video",core->currentData());settings_->setValue("decode/audio",audioCore->currentData());settings_->setValue("decode/mode",hardware->currentData());settings_->setValue("decode/output",output->currentData());settings_->setValue("player/renderer",
 #ifdef VSR_LITE_PLAYER
         "VS"

@@ -24,3 +24,7 @@ patches/3fp-vsp-upstream-20261113.patch text eol=lf -whitespace
 patches/3fp-vsp-1.2.0.patch text eol=lf -whitespace
 patches/3fp-vsp-sustained-predecode.patch text eol=lf -whitespace
 patches/3fp-vsp-av1-jog.patch text eol=lf -whitespace
+patches/3fp-vsp-1.2.2.patch text eol=lf -whitespace
+patches/3fp-vsp-1.2.2-audio-buffer.patch text eol=lf -whitespace
+patches/3fp-vsp-1.2.2-long-audio.patch text eol=lf -whitespace
+patches/3fp-io-pr77.patch text eol=lf -whitespace

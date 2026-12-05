@@ -13,6 +13,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHeaderView>
+#include <QImageReader>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
@@ -41,7 +42,8 @@ void ExportWindow::receiveExternalCommand(const QString &command)
 {
     command_->setPlainText(command);
     command_->setToolTip(QStringLiteral("此命令来自本机外部程序，导出前请核对可执行文件、参数和输出路径。"));
-    rememberCommand();
+    if (!ExportPipeline::isVideoEnhancer(command)) rememberCommand();
+    updateCommandAdvice();
     tabs_->setCurrentIndex(0);
     if (isMinimized()) showNormal();
     raise();
@@ -76,7 +78,26 @@ ExportWindow::ExportWindow() : QWidget(nullptr, Qt::Window)
     auto *settings = new QWidget(tabs_);
     auto *form = new QVBoxLayout(settings);
     form->setContentsMargins(12, 12, 12, 12);
-    routes_=new QComboBox(settings);routes_->setObjectName("exportRouteChoice");routes_->addItem(QStringLiteral("路 1"));form->addWidget(new QLabel(QStringLiteral("选择路（本次入队任务保存对应 VPY）"),settings));form->addWidget(routes_);
+    auto *selection = new QHBoxLayout;
+    routes_ = new QComboBox(settings);
+    routes_->setObjectName("exportRouteChoice");
+    routes_->addItem(QStringLiteral("路 1"));
+    groups_ = new QComboBox(settings);
+    groups_->setObjectName("exportTimeGroupChoice");
+    groups_->addItem(QStringLiteral("全部时间组"));
+    for (const auto &item : {qMakePair(QStringLiteral("选择路"), routes_),
+                             qMakePair(QStringLiteral("选择时间组"), groups_)}) {
+        auto *column = new QVBoxLayout;
+        column->addWidget(new QLabel(item.first, settings));
+        column->addWidget(item.second);
+        selection->addLayout(column, 1);
+    }
+    form->addLayout(selection);
+    connect(routes_, &QComboBox::currentIndexChanged, this, [this](int index) {
+        groups_->clear();
+        groups_->addItem(QStringLiteral("全部时间组"));
+        groups_->addItems(routeGroups_.value(index));
+    });
     form->addWidget(new QLabel(QStringLiteral("3FUI 参数(单文件与批处理共用，VS 设置取自主界面)"), settings));
     command_ = new QPlainTextEdit(settings);
     command_->setObjectName(QStringLiteral("exportCommand"));
@@ -92,6 +113,17 @@ ExportWindow::ExportWindow() : QWidget(nullptr, Qt::Window)
     sourceLabel_ = new QLabel(QStringLiteral("当前文件：未导入"), settings);
     sourceLabel_->setWordWrap(true);
     form->addWidget(sourceLabel_);
+    commandAdvice_ = new QPlainTextEdit(settings);
+    commandAdvice_->setObjectName("exportCommandAdvice");
+    commandAdvice_->setReadOnly(true);
+    commandAdvice_->setMaximumHeight(104);
+    commandAdvice_->hide();
+    form->addWidget(commandAdvice_);
+    adviceTimer_ = new QTimer(this);
+    adviceTimer_->setSingleShot(true);
+    adviceTimer_->setInterval(300);
+    connect(command_, &QPlainTextEdit::textChanged, adviceTimer_, qOverload<>(&QTimer::start));
+    connect(adviceTimer_, &QTimer::timeout, this, &ExportWindow::updateCommandAdvice);
     auto *outputRow = new QHBoxLayout;
     singleOutput_ = new QLineEdit(settings);
     singleOutput_->setObjectName(QStringLiteral("singleOutput"));
@@ -218,8 +250,64 @@ void ExportWindow::setCurrentSource(const QString &source)
 {
     if (currentSource_ == source) return;
     currentSource_ = source;
+    sourceStreams_ = {};
     sourceLabel_->setText(QStringLiteral("当前文件：%1").arg(source));
     singleOutput_->setText(source.isEmpty() ? QString() : outputPath(source, {}, true));
+    adviceTimer_->start();
+}
+
+void ExportWindow::setSourceStreams(const QJsonArray &streams)
+{
+    if (sourceStreams_ == streams) return;
+    sourceStreams_ = streams;
+    adviceTimer_->start();
+}
+
+void ExportWindow::updateCommandAdvice()
+{
+    const auto command = command_->toPlainText();
+    QString encoder;
+    const auto suffix = QFileInfo(currentSource_).suffix().toLower().toLatin1();
+    const bool image = QImageReader::supportedImageFormats().contains(suffix) ||
+        QList<QByteArray>{"avif", "heif", "heic", "jxl"}.contains(suffix);
+    auto messages = ExportPipeline::commandAdvice(command, sourceStreams_, image, &encoder);
+    if (!encoder.isEmpty()) {
+        const auto custom = vsr::rendererSettings().value("export/ffmpegExecutable").toString();
+        const auto program = ExportPipeline::ffmpegForCommand(command, QCoreApplication::applicationDirPath(), custom);
+        const auto key = program + '|' + encoder;
+        const QFileInfo info(program);
+        if (info.isFile() && (info.completeBaseName().compare("ffmpeg", Qt::CaseInsensitive) == 0 ||
+                             info.canonicalFilePath() == QFileInfo(custom).canonicalFilePath())) {
+            if (!encoderChecks_.contains(key)) {
+                encoderChecks_.insert(key, tr("正在检查显卡是否支持 %1…").arg(encoder));
+                auto *probe = new QProcess(this);
+                const auto complete = [this, probe, key](const QString &message) {
+                    encoderChecks_[key] = message;
+                    probe->deleteLater();
+                    updateCommandAdvice();
+                };
+                connect(probe, &QProcess::errorOccurred, this, [complete, encoder](QProcess::ProcessError error) {
+                    if (error == QProcess::FailedToStart) complete(QObject::tr("无法运行 %1 的显卡检查。").arg(encoder));
+                });
+                connect(probe, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+                    [probe, encoder, complete](int code, QProcess::ExitStatus status) {
+                        const auto log = QString::fromLocal8Bit(probe->readAllStandardError()).toLower();
+                        if (!code && status == QProcess::NormalExit) complete({});
+                        else if (log.contains("unknown encoder") || log.contains("encoder not found"))
+                            complete(QObject::tr("错误：当前 FFmpeg 缺少 %1 编码器。").arg(encoder));
+                        else if (status == QProcess::NormalExit)
+                            complete(QObject::tr("错误：你的设备不支持此编码器(%1)，或显卡驱动无法初始化。").arg(encoder));
+                        else complete(QObject::tr("未能完成 %1 的显卡检查。").arg(encoder));
+                    });
+                QTimer::singleShot(6000, probe, [probe] { if (probe->state() != QProcess::NotRunning) probe->kill(); });
+                probe->start(program, {"-hide_banner", "-v", "error", "-nostdin", "-f", "lavfi", "-i",
+                    "color=size=640x360:rate=30", "-an", "-frames:v", "1", "-c:v", encoder, "-f", "null", "-"});
+            }
+            if (!encoderChecks_.value(key).isEmpty()) messages << encoderChecks_.value(key);
+        }
+    }
+    commandAdvice_->setPlainText(messages.join('\n'));
+    commandAdvice_->setVisible(!messages.isEmpty());
 }
 
 void ExportWindow::setComposition(const QString &script, const QStringList &sources, double audioOffset, bool muted, const QString &description, const QSize &outputSize)
@@ -276,7 +364,7 @@ void ExportWindow::enqueue(bool batch)
         }
         if (inputPaths.contains(pathKey(output)))
             error = QStringLiteral("输出不能覆盖本批次的任何输入文件，请添加时间戳或选择其他目录。");
-        if (error.isEmpty() && addJob(command_->toPlainText(), output, source, script.script, 0, &error)) {
+        if (error.isEmpty() && addJob(command_->toPlainText(), output, source, script.script, 0, &error, script.timeGroup)) {
             rememberCommand();
             ++added;
             reservedOutputs.insert(pathKey(output));
@@ -292,7 +380,7 @@ void ExportWindow::enqueue(bool batch)
 }
 
 bool ExportWindow::addJob(const QString &command, const QString &output, const QString &source,
-                          const QString &script, double durationSeconds, QString *error)
+                          const QString &script, double durationSeconds, QString *error, bool timeGroup)
 {
     const auto fail = [&](const QString &message) { if (error) *error = message; return false; };
     if (!compositionSources_.isEmpty()) {
@@ -337,7 +425,9 @@ bool ExportWindow::addJob(const QString &command, const QString &output, const Q
         return fail(QStringLiteral("无法保存导出脚本。"));
     if(!file.commit())return fail(QStringLiteral("冻结脚本提交失败。"));
     job->plan = ExportPipeline::buildPlan(command, source, output, file.fileName(), QCoreApplication::applicationDirPath(),
-                                          vsr::rendererSettings().value("export/ffmpegExecutable").toString());
+        vsr::rendererSettings().value("export/ffmpegExecutable").toString(),
+        pathKey(source) == pathKey(currentSource_) ? sourceStreams_ : QJsonArray{});
+    job->plan.timeGroup = timeGroup;
     if (!job->plan.error.isEmpty()) return fail(job->plan.error);
     for (const auto &input : compositionSources_)
         if (pathKey(input) == outputKey) return fail(QStringLiteral("输出不能覆盖任何对比源视频。"));
@@ -423,6 +513,17 @@ void ExportWindow::stopAll(){for(const auto &j:jobs_)stopJob(j);startNext();}
 }
 
 namespace vsr {
-void ExportWindow::setRoutes(int count,int selected){const QSignalBlocker blocker(routes_);routes_->clear();for(int i=0;i<count;++i)routes_->addItem(QString("路 %1").arg(i+1));routes_->setCurrentIndex(qBound(0,selected,qMax(0,count-1)));}
+void ExportWindow::setRoutes(const QList<QStringList> &groups, int selected)
+{
+    routeGroups_ = groups;
+    {
+        const QSignalBlocker blocker(routes_);
+        routes_->clear();
+        for (int i = 0; i < groups.size(); ++i) routes_->addItem(QStringLiteral("路 %1").arg(i + 1));
+        routes_->setCurrentIndex(-1);
+    }
+    routes_->setCurrentIndex(qBound(0, selected, qMax(0, int(groups.size()) - 1)));
+}
 int ExportWindow::selectedRoute() const{return routes_->currentIndex();}
+int ExportWindow::selectedTimeGroup() const { return groups_->currentIndex() - 1; }
 }

@@ -1,0 +1,115 @@
+diff --git a/FFF.Native/3FP/Core/PlayerSession.cpp b/FFF.Native/3FP/Core/PlayerSession.cpp
+--- a/FFF.Native/3FP/Core/PlayerSession.cpp
++++ b/FFF.Native/3FP/Core/PlayerSession.cpp
+@@ -1837,13 +1837,31 @@
+     return std::clamp(frames, MinimumQueuedVideoFrames, MaximumSoftwareLookAheadFrames);
+ }
+ 
+-// One queued PCM block can be partially consumed, and the next decoded
+-// block still needs a complete allocation. Opus can carry 120 ms per packet.
+-constexpr std::int64_t MaxBufferedAudioBlock100ns = 1'200'000;
+-constexpr std::int64_t AudioPcmBlockHeadroom100ns = 2 * MaxBufferedAudioBlock100ns;
++constexpr std::int64_t DefaultAudioBlock100ns = 1'200'000;
++constexpr std::int64_t MaximumAudioBlockReserve100ns = 100'000'000;
+ 
+ std::int64_t PlayerSession::AudioBufferFloor100ns() const noexcept {
+     return audioRenderer_ ? audioRenderer_->DeviceBufferDuration100ns() + audioFrameDuration100ns_ : 0;
++}
++
++std::uint64_t PlayerSession::AudioPcmFloorBytes() const noexcept {
++    if (audioRenderer_ == nullptr) return 0;
++    const auto block = (std::max)(DefaultAudioBlock100ns, audioFrameDuration100ns_);
++    const auto watermark = (std::max)(performance_.AudioMaximum100ns(),
++        audioRenderer_->DeviceBufferDuration100ns() + block);
++    // Account for one partially consumed block and one complete incoming block.
++    return static_cast<std::uint64_t>(watermark + 2 * block) * AudioBytesPerSecond() / 10'000'000ull;
++}
++
++void PlayerSession::ClaimAudioMemoryBudget() noexcept {
++    const auto floor = AudioPcmFloorBytes();
++    if (floor == 0) return;
++    FFFPlayer::MemClaim claim{};
++    claim.floorBytes = floor;
++    claim.ceilingBytes = 2 * floor;
++    claim.targetBytes = floor;
++    claim.priority = 3;
++    FFFPlayer::MemoryBudgetArbiter::Instance().Claim(FFFPlayer::MemConsumer::AudioPcmQueue, claim);
+ }
+ 
+ void PlayerSession::AttachMemoryBudgetLedger() noexcept {
+@@ -1876,20 +1894,7 @@
+         return;
+     }
+ 
+-    // The fill watermark is measured in playable frames. The memory
+-    // budget also has to cover a partially consumed block and the next write.
+-    const std::uint64_t audioBytesPerSecond = AudioBytesPerSecond();
+-    if (audioBytesPerSecond != 0) {
+-        FFFPlayer::MemClaim claim{};
+-        const auto watermark = (std::max)(performance_.AudioMaximum100ns(),
+-            audioRenderer_->DeviceBufferDuration100ns() + MaxBufferedAudioBlock100ns);
+-        claim.floorBytes = static_cast<std::uint64_t>(watermark + AudioPcmBlockHeadroom100ns) *
+-            audioBytesPerSecond / 10'000'000ull;
+-        claim.ceilingBytes = claim.floorBytes * 2;
+-        claim.targetBytes = claim.floorBytes;
+-        claim.priority = 3;
+-        arbiter.Claim(FFFPlayer::MemConsumer::AudioPcmQueue, claim);
+-    }
++    ClaimAudioMemoryBudget();
+ 
+     // Prefetch: the only consumer whose floor is zero, so it is the first to
+     // yield. The 1 GiB ceiling is intentional: its pages are marked low
+@@ -2019,11 +2024,7 @@
+     floors.videoBytes = 3 * frameBytes;      // three decoded pictures
+     floors.decodeBytes = 8 * frameBytes;     // the thread ladder's 8 frame threads
+     floors.renderBytes = frameBytes;         // the single texture slot
+-    if (audioRenderer_)
+-        floors.audioBytes = static_cast<std::uint64_t>(
+-            (std::max)(performance_.AudioMaximum100ns(),
+-                audioRenderer_->DeviceBufferDuration100ns() + MaxBufferedAudioBlock100ns) +
+-            AudioPcmBlockHeadroom100ns) * AudioBytesPerSecond() / 10'000'000ull;
++    floors.audioBytes = AudioPcmFloorBytes();
+     floors.prefetchBytes = 0;                // the cache has no floor by design
+ 
+     FFFPlayer::MemBudgetMath::MemorySample sample{};
+@@ -10742,15 +10743,20 @@
+     if (frame->decode_error_flags || (frame->flags & AV_FRAME_FLAG_CORRUPT))
+         audioFailures_.fetch_add(1, std::memory_order_relaxed);
+     UpdateInputAudioPeakLevels(frame);
+-    if (frame->sample_rate > 0) {
+-        const auto duration = av_rescale(frame->nb_samples, TicksPerSecond, frame->sample_rate);
+-        audioFrameDuration100ns_ = (std::max)(audioFrameDuration100ns_,
+-            (std::min)(MaxBufferedAudioBlock100ns, duration));
+-        // A narrow latency profile must still leave enough PCM for a whole
+-        // packet interval while the endpoint consumes its current buffer.
+-        audioTargetBuffer100ns_ = (std::max)(audioTargetBuffer100ns_, AudioBufferFloor100ns());
+-    }
+     if (ShouldDelayAudioUntilVideoFrame()) return;
++    if (frame->sample_rate > 0 && frame->nb_samples > 0) {
++        const auto duration = (std::min)(MaximumAudioBlockReserve100ns,
++            av_rescale(frame->nb_samples, TicksPerSecond, frame->sample_rate));
++        if (duration > audioFrameDuration100ns_) {
++            audioFrameDuration100ns_ = duration;
++            audioTargetBuffer100ns_ = (std::max)(audioTargetBuffer100ns_, AudioBufferFloor100ns());
++            if (duration > DefaultAudioBlock100ns && memoryBudgetAttached_) {
++                ClaimAudioMemoryBudget();
++                FFFPlayer::MemoryBudgetArbiter::Instance().Evaluate();
++                ApplyAudioMemoryCap();
++            }
++        }
++    }
+     auto* stream = owner->streams[streamIndex];
+     const auto pts = frame->best_effort_timestamp == AV_NOPTS_VALUE ? frame->pts : frame->best_effort_timestamp;
+     auto position = AV_NOPTS_VALUE;
+diff --git a/FFF.Native/3FP/Core/PlayerSession.h b/FFF.Native/3FP/Core/PlayerSession.h
+--- a/FFF.Native/3FP/Core/PlayerSession.h
++++ b/FFF.Native/3FP/Core/PlayerSession.h
+@@ -1305,6 +1305,8 @@
+     std::size_t VideoLookAheadFrames() const noexcept;
+     std::uint64_t AudioBytesPerSecond() const noexcept;
+     std::int64_t AudioBufferFloor100ns() const noexcept;
++    std::uint64_t AudioPcmFloorBytes() const noexcept;
++    void ClaimAudioMemoryBudget() noexcept;
+     bool memoryBudgetAttached_ = false;
+     // Token returned by the process-wide ledger's AttachSession. Non-owner sessions
+     // get 0 and fall back to their own software-pool table instead of clearing the

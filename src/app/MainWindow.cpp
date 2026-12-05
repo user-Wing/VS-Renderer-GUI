@@ -1,6 +1,7 @@
 #include "runtime/PortableLayout.h"
 #include "ui/ShortcutTable.h"
 #include "app/MainWindow.h"
+#include "ui/BitstreamAnalysis.h"
 #include "ui/AgentPage.h"
 #include "ui/CommunityPage.h"
 #include "agent/AgentSession.h"
@@ -29,6 +30,7 @@
 #include <QStackedWidget>
 #include <QToolButton>
 #include <QStyle>
+#include <QButtonGroup>
 #include <QProgressBar>
 #include <QSettings>
 #include <QNetworkAccessManager>
@@ -93,6 +95,7 @@ namespace vsr {
 namespace {
 
 constexpr int communityIndex = 5;
+constexpr int codecScopeIndex = 6;
 const QStringList rendererThemeKeys{"VSR-Main", "VSR-Compare", "VSR-Settings", "VSR-BDRemux", "VSR-Agent", "VSR-Community"};
 
 class NavigationButton final : public QToolButton {
@@ -140,8 +143,6 @@ MainWindow::MainWindow(QWidget *parent)
     setAcceptDrops(true);
     resize(1800, 900);
     setMinimumSize(1120, 700);
-    buildToolbar();
-
     auto *root = new QWidget(this);
     auto *rootLayout = new QVBoxLayout(root);
     rootLayout->setContentsMargins(0, 0, 0, 0);
@@ -157,7 +158,11 @@ MainWindow::MainWindow(QWidget *parent)
     content->setStretchFactor(1, 0);
     content->setStretchFactor(2, 1);
     rootLayout->addWidget(content, 1);
-    auto *routeRow=new QGridLayout;routeChoice_=new QComboBox(root);routeChoice_->setObjectName("rendererRouteChoice");routeRow->addWidget(routeChoice_,0,0,1,4);
+    auto *routeRow=new QGridLayout;
+    routeRow->setContentsMargins(8, 0, 8, 0);
+    routeRow->setHorizontalSpacing(6);
+    routeRow->setVerticalSpacing(4);
+    routeChoice_=new QComboBox(root);routeChoice_->setObjectName("rendererRouteChoice");routeRow->addWidget(routeChoice_,0,0,1,4);
     addRouteButton_=new QPushButton(QStringLiteral("加路"),root);addRouteButton_->setObjectName("rendererAddRoute");removeRouteButton_=new QPushButton(QStringLiteral("减路"),root);routeRow->addWidget(addRouteButton_,1,0);routeRow->addWidget(removeRouteButton_,1,1);
     auto *showRoute=new QPushButton(QStringLiteral("显示"),root),*hideRoute=new QPushButton(QStringLiteral("隐藏"),root);showRoute->setObjectName("rendererShowRoute");hideRoute->setObjectName("rendererHideRoute");routeRow->addWidget(showRoute,1,2);routeRow->addWidget(hideRoute,1,3);qobject_cast<QVBoxLayout*>(featureOne_->layout())->addLayout(routeRow);
     connect(addRouteButton_,&QPushButton::clicked,this,[this]{addRoute();});connect(removeRouteButton_,&QPushButton::clicked,this,&MainWindow::confirmRemoveRoute);connect(routeChoice_,&QComboBox::currentIndexChanged,this,&MainWindow::selectRoute);
@@ -250,6 +255,19 @@ MainWindow::MainWindow(QWidget *parent)
     navigationButtons_.append(community);
     navigationLayout->insertWidget(5, community);
     connect(community, &QToolButton::clicked, this, [this] { selectPage(communityIndex); });
+    bitstreamAnalysis_ = std::make_unique<BitstreamAnalysis>(api_, pages_);
+    pages_->addWidget(bitstreamAnalysis_.get());
+    auto *codecScope = new NavigationButton(navigation_);
+    codecScope->setObjectName("rendererBitstreamNavigation");
+    codecScope->setText(tr("码流分析"));
+    codecScope->setToolTip(tr("CodecScope 码流分析"));
+    codecScope->setAccessibleName(codecScope->text());
+    codecScope->setIcon(navigationIcon(NavigationGlyph::Bitstream));
+    codecScope->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    codecScope->setCheckable(true);
+    navigationButtons_.append(codecScope);
+    navigationLayout->insertWidget(3, codecScope);
+    connect(codecScope, &QToolButton::clicked, this, [this] { selectPage(codecScopeIndex); });
     connect(bluray, &BlurayWidget::playRequested, this, [this](const QVector<BlurayTitle> &titles, int index) {
         QString error;
         const auto playlist = BlurayCatalog::prepare(titles.at(index), &error);
@@ -259,7 +277,19 @@ MainWindow::MainWindow(QWidget *parent)
     });
     shellLayout->addWidget(navigation_);
     shellLayout->addWidget(pages_, 1);
-    setCentralWidget(shell);
+    auto *windowBody = new QWidget(this);
+    auto *windowLayout = new QVBoxLayout(windowBody);
+    windowLayout->setContentsMargins(0, 0, 0, 0);
+    windowLayout->setSpacing(0);
+    auto *commandArea = new QWidget(windowBody);
+    commandArea->setObjectName("rendererCommandArea");
+    commandArea->setFixedHeight(44);
+    auto *commandLayout = new QVBoxLayout(commandArea);
+    commandLayout->setContentsMargins(0, 0, 0, 0);
+    commandLayout->addWidget(buildToolbar());
+    windowLayout->addWidget(commandArea);
+    windowLayout->addWidget(shell, 1);
+    setCentralWidget(windowBody);
 
     statusBar()->setFixedHeight(24);
     taskStatus_ = new QLabel(this);
@@ -269,6 +299,8 @@ MainWindow::MainWindow(QWidget *parent)
     statusBar()->addPermanentWidget(frameStatus_);
 
     sourcePlayer_ = std::make_unique<ThreeFpPlayer>(api_, sourcePane_->surface(), this);
+    decodeMode_ = vsr::rendererSettings().value("preview/decodeMode", 2).toUInt() == 1 ? 1 : 2;
+    sourcePlayer_->setDecodeMode(decodeMode_);
     processedPlayer_ = std::make_unique<ThreeFpPlayer>(api_, processedPane_->surface(), this);
     sourcePlayer_->setScalingAlgorithms(static_cast<ThreeFpScalingAlgorithm>(7),static_cast<ThreeFpScalingAlgorithm>(7));
     processedPlayer_->setScalingAlgorithms(static_cast<ThreeFpScalingAlgorithm>(7),static_cast<ThreeFpScalingAlgorithm>(7));
@@ -289,16 +321,18 @@ MainWindow::MainWindow(QWidget *parent)
         if(!hlslPreviewPackage_.isEmpty()){
             const auto size=hlslOutputSize(hlslPreviewParameters_,QSize(processed.width,processed.height));
             if(size.isEmpty() || !hlslAspectCompatible(hlslPreviewParameters_,QSize(processed.width,processed.height),size) || !processedPlayer_->setCustomShader(hlslPreviewPackage_,size.width(),size.height())){
-                hlslPreviewRetryGlSl_=true;hlslPreviewFallback_=QStringLiteral("HLSL 输出不兼容，已回退原 GLSL。");validateScript();return;
+                hlslPreviewRetryGlSl_=true;hlslPreviewFallback_=QStringLiteral("HLSL 输出不兼容，已回退原 GLSL。");renderPrimaryRoute();return;
             }
         }
         vsScriptReady_ = true;
         sourceTotalFrames_ = source.totalFrames;
         sourceFpsNumerator_ = source.fpsNumerator;
         sourceFpsDenominator_ = source.fpsDenominator;
+        updateTimeGroupBounds();
         vsTotalFrames_ = processed.totalFrames;
         vsFpsNumerator_ = processed.fpsNumerator;
         vsFpsDenominator_ = processed.fpsDenominator;
+        processedPane_->setVideoSize(QSize(processed.width, processed.height));
         requestedVsFrame_ = -1;
         lastVsFrame_ = -1;
         vsFramePending_ = false;
@@ -318,7 +352,7 @@ MainWindow::MainWindow(QWidget *parent)
         if (timelineSeekPending_ || requestedVsFrame_ < 0 || frame.frameIndex != requestedVsFrame_)
             return;
         if(!hlslPreviewPackage_.isEmpty() && (frame.colorTransfer==16 || frame.colorTransfer==18 || frame.colorMatrix==9 || frame.colorMatrix==10 || (frame.colorPrimaries!=1 && frame.colorPrimaries!=2))){
-            hlslPreviewRetryGlSl_=true;hlslPreviewFallback_=QStringLiteral("当前色彩设置不兼容 HLSL 预览，已回退 GLSL。");validateScript();return;
+            hlslPreviewRetryGlSl_=true;hlslPreviewFallback_=QStringLiteral("当前色彩设置不兼容 HLSL 预览，已回退 GLSL。");renderPrimaryRoute();return;
         }
         bool recoveredDevice = false;
         bool submitted = processedPlayer_->submitFrame(frame);
@@ -331,7 +365,7 @@ MainWindow::MainWindow(QWidget *parent)
             }
         }
         if(!submitted && !hlslPreviewPackage_.isEmpty()){
-            hlslPreviewRetryGlSl_=true;hlslPreviewFallback_=QStringLiteral("HLSL 执行失败，已回退 GLSL：%1").arg(processedPlayer_->lastError());validateScript();return;
+            hlslPreviewRetryGlSl_=true;hlslPreviewFallback_=QStringLiteral("HLSL 执行失败，已回退 GLSL：%1").arg(processedPlayer_->lastError());renderPrimaryRoute();return;
         }
         if (submitted) {
             lastVsFrame_ = static_cast<int>(frame.frameIndex);
@@ -368,7 +402,8 @@ MainWindow::MainWindow(QWidget *parent)
     connect(frameServer_.get(), &VapourSynthFrameServer::initialized, this, [this](bool ok) {
         if (!pendingPreview_) return;
         pendingPreview_ = false;
-        if (ok) {const int editing=routeIndex_;selectRoute(0);validateScript();selectRoute(editing);}else setStatus(frameServer_->errorString(),true);
+        if (ok) renderPrimaryRoute();
+        else setStatus(frameServer_->errorString(), true);
     });
     language_->updateWidgets(this);
     selectPage(pages_->currentIndex());
@@ -436,7 +471,7 @@ void MainWindow::selectPage(int index)
             remember->setChecked(vsr::rendererSettings().value("community/rememberLogin", false).toBool());
         }
     }
-    QTimer::singleShot(0,this,[this,index]{if(index>=0 && index<pages_->count())applyPageTheme(pages_->widget(index),vsr::configFile("themes.ini"),rendererThemeKeys.value(index));});
+    QTimer::singleShot(0,this,[this,index]{if(index>=0 && index<rendererThemeKeys.size())applyPageTheme(pages_->widget(index),vsr::configFile("themes.ini"),rendererThemeKeys.value(index));});
     if (index == 1 && !analysisPage_) {
         analysisPage_ = std::make_unique<AnalysisPage>(api_);
         auto *placeholder = pages_->widget(1);
@@ -448,6 +483,7 @@ void MainWindow::selectPage(int index)
         if (index != 0 && sourcePlayer_ && sourcePlayer_->snapshot().state == ThreeFpState::Playing)
             sourcePlayer_->pause();
         if (index != 1 && analysisPage_) analysisPage_->pause();
+        if (index != codecScopeIndex && bitstreamAnalysis_) bitstreamAnalysis_->pausePreview();
         pages_->setCurrentIndex(index);
     }
     for (int i = 0; i < navigationButtons_.size(); ++i) navigationButtons_[i]->setChecked(i == index);
@@ -651,9 +687,10 @@ QWidget *MainWindow::buildSettingsPage()
     return page;
 }
 
-void MainWindow::buildToolbar()
+QToolBar *MainWindow::buildToolbar()
 {
-    auto *bar = addToolBar(QStringLiteral("命令栏"));
+    auto *bar = new QToolBar(QStringLiteral("命令栏"), this);
+    bar->setObjectName(QStringLiteral("rendererCommandBar"));
     bar->setMovable(false);
     bar->setFloatable(false);
     bar->setFixedHeight(44);
@@ -692,12 +729,18 @@ void MainWindow::buildToolbar()
     auto *previewAction = bar->addAction(QStringLiteral("渲染预览"));
     previewAction->setToolTip(QStringLiteral("通过 VSScript 载入脚本，并把当前帧直接提交给 3FP。"));
     auto *exportAction = bar->addAction(QStringLiteral("导出当前处理结果"));
+    auto *bitstreamAction = bar->addAction(tr("码流分析"));
+    bitstreamAction->setObjectName("rendererBitstreamAnalysis");
+    connect(bitstreamAction, &QAction::triggered, this, [this] {
+        selectPage(codecScopeIndex);
+        bitstreamAnalysis_->openFile(sourcePath_->text());
+    });
     exportAction->setToolTip(QStringLiteral("用 vspipe 输出当前 VS 处理链，再套用粘贴的 3FUI FFmpeg 参数。"));
+    vsActions_ = bar->actions();
     auto *spacer = new QWidget(bar);
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    spacer->setMinimumHeight(1);
     bar->addWidget(spacer);
-
-    vsActions_ = bar->actions();
 
     connect(openSourceAction, &QAction::triggered, this, &MainWindow::openSource);
     connect(openProjectAction, &QAction::triggered, this, &MainWindow::openProject);
@@ -706,6 +749,7 @@ void MainWindow::buildToolbar()
     connect(validateAction, &QAction::triggered, this, &MainWindow::validateScript);
     connect(previewAction, &QAction::triggered, this, &MainWindow::validateScript);
     connect(exportAction, &QAction::triggered, this, &MainWindow::exportCurrentResult);
+    return bar;
 }
 
 QWidget *MainWindow::buildSidebar()
@@ -750,6 +794,41 @@ QWidget *MainWindow::buildSidebar()
     inputRow->setContentsMargins(0,0,0,0);
     for(auto *control:QList<QWidget*>{sourcePath_,sourceChoice_,sourceInputStack_,browse,folder})control->setFixedHeight(30);
     inputRow->addWidget(browse);inputRow->addWidget(folder);
+    inputRow->addSpacing(6);
+    auto *tools = new QButtonGroup(input);
+    for (bool selection : {false, true}) {
+        auto *button = new QToolButton(input);
+        button->setObjectName(selection ? "rendererSelectionTool" : "rendererPanTool");
+        button->setToolTip(selection ? tr("框选（在原视频画面上拖动）") : tr("拖动画面"));
+        button->setAccessibleName(button->toolTip());
+        button->setCheckable(true);
+        button->setChecked(!selection);
+        button->setFixedSize(30, 30);
+        QPixmap icon(20, 20);
+        icon.fill(Qt::transparent);
+        QPainter painter(&icon);
+        painter.setPen(QPen(button->palette().color(QPalette::ButtonText), 1.5, selection ? Qt::DashLine : Qt::SolidLine));
+        if (selection) {
+            painter.drawRect(3, 4, 14, 12);
+        } else {
+            painter.drawLine(3, 10, 17, 10);
+            painter.drawLine(10, 3, 10, 17);
+            for (int angle : {0, 90, 180, 270}) {
+                painter.save();
+                painter.translate(10, 10);
+                painter.rotate(angle);
+                painter.drawPolyline(QPolygonF{QPointF(-3, -4), QPointF(0, -7), QPointF(3, -4)});
+                painter.restore();
+            }
+        }
+        painter.end();
+        button->setIcon(icon);
+        tools->addButton(button, selection ? 1 : 0);
+        inputRow->addWidget(button);
+    }
+    connect(tools, &QButtonGroup::idClicked, this, [this](int selected) {
+        sourcePane_->setBoxSelection(selected == 1);
+    });
     inputLayout->addLayout(inputRow);
     connect(browse, &QPushButton::clicked, this, &MainWindow::openSource);
     connect(sourceFilter_, &QComboBox::currentIndexChanged, this, [this] { setStatus(QStringLiteral("源滤镜已更改，脚本待验证。")); });
@@ -891,6 +970,10 @@ QWidget *MainWindow::buildWorkspace()
     compareView_ = new CompareView(workspace);
     sourcePane_ = compareView_->sourcePane();
     processedPane_ = compareView_->processedPane();
+    connect(compareView_, &CompareView::assignmentsChanged, this, [this] {
+        updateDisplayedRoutes();
+        if (routeChoice_) updateRouteChoices();
+    });
     sourcePane_->setActive(true);
     connectPreviewContextMenu(sourcePane_);
     connectPreviewContextMenu(processedPane_);
@@ -954,8 +1037,15 @@ QWidget *MainWindow::buildTransport()
     auto *previous = compactButton(QStringLiteral("◀ 帧"), transport);
     previous->setObjectName("rendererPreviousFrame");
     playButton_ = compactButton(QStringLiteral("播放"), transport);
+    playButton_->setObjectName("rendererPlay");
     auto *next = compactButton(QStringLiteral("帧 ▶"), transport);
     next->setObjectName("rendererNextFrame");
+    const int stepWidth = qMax(previous->sizeHint().width(), next->sizeHint().width());
+    previous->setFixedWidth(stepWidth);
+    next->setFixedWidth(stepWidth);
+    decoderButton_ = compactButton(QStringLiteral("3FP-HW"), transport);
+    decoderButton_->setObjectName("rendererDecoder");
+    decoderButton_->setToolTip(QStringLiteral("切换 3FP 硬件 / 软件解码"));
     auto *nextKey = compactButton(QStringLiteral("▶|"), transport);
     nextKey->setObjectName("rendererNextKeyframe");
     nextKey->setToolTip(QStringLiteral("下一个关键帧"));
@@ -976,14 +1066,7 @@ QWidget *MainWindow::buildTransport()
     scaler->addItem(QStringLiteral("放大：OpenNGU"),15);
     scaler->setItemData(scaler->count()-1,QStringLiteral("OpenNGU 仅用于 BT.709 SDR 放大；缩小默认回退 D3D11 原生直通。不兼容色彩或缺失资源时回退 Jinc。"),Qt::ToolTipRole);
     scaler->setToolTip(QStringLiteral("D3D11 使用与播放器相同的原生直通；其他算法的缩小使用 Lanczos 3。"));
-    auto *frameControls = new QWidget(transport);
-    frameControls->setObjectName(QStringLiteral("rendererFrameControls"));
-    auto *frames = new QHBoxLayout(frameControls);
-    frames->setContentsMargins(0, 0, 0, 0);
-    frameControls->setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Preferred);
-    frames->addWidget(previousKey); frames->addWidget(previous); frames->addWidget(playButton_);
-    frames->addWidget(next); frames->addWidget(nextKey);
-    fileInput_->setFixedHeight(30);mode->setFixedHeight(30);scaler->setFixedHeight(30);frameControls->setFixedHeight(30);
+    fileInput_->setFixedHeight(30);mode->setFixedHeight(30);scaler->setFixedHeight(30);
     auto *settings = new QWidget(transport);
     auto *selectors = new QHBoxLayout(settings);
     selectors->setContentsMargins(0, 0, 0, 0);
@@ -992,9 +1075,25 @@ QWidget *MainWindow::buildTransport()
     scaler->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     scaler->setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Preferred);
     selectors->addWidget(scaler);
-    controlRow->addWidget(fileInput_, 1);
-    controlRow->addWidget(frameControls);
-    controlRow->addWidget(settings, 1);
+    auto *leftSide = new QWidget(transport);
+    auto *leftControls = new QHBoxLayout(leftSide);
+    leftControls->setContentsMargins(0, 0, 0, 0);
+    leftControls->addWidget(fileInput_, 1);
+    leftControls->addWidget(previousKey);
+    leftControls->addWidget(previous);
+    auto *rightSide = new QWidget(transport);
+    auto *rightControls = new QHBoxLayout(rightSide);
+    rightControls->setContentsMargins(0, 0, 0, 0);
+    rightControls->addWidget(next);
+    rightControls->addWidget(nextKey);
+    rightControls->addWidget(decoderButton_);
+    rightControls->addWidget(settings, 1);
+    const int sideWidth = qMax(leftControls->minimumSize().width(), rightControls->minimumSize().width());
+    leftSide->setMinimumWidth(sideWidth);
+    rightSide->setMinimumWidth(sideWidth);
+    controlRow->addWidget(leftSide, 1);
+    controlRow->addWidget(playButton_);
+    controlRow->addWidget(rightSide, 1);
 
     layout->addLayout(timelineRow);
     layout->addLayout(controlRow);
@@ -1039,16 +1138,59 @@ void MainWindow::applyPreviewScaling()
     bool ok=sourcePlayer_->setUpscaleShader(shader.packagePath);
     ok=processedPlayer_->setUpscaleShader(shader.packagePath) && ok;
     for(auto &route:additionalRoutes_)ok=route->setUpscaleShader(shader.packagePath) && ok;
+    for (auto &route : differenceRoutes_) ok = route.preview->setUpscaleShader(shader.packagePath) && ok;
     if(!ok && ngu)upscale=ThreeFpScalingAlgorithm::Jinc2;
     ok=sourcePlayer_->setScalingAlgorithms(upscale,downscale) && ok;
     ok=processedPlayer_->setScalingAlgorithms(upscale,downscale) && ok;
     for(auto &route:additionalRoutes_)route->setScalingAlgorithms(upscale,downscale);
+    for (auto &route : differenceRoutes_) route.preview->setScalingAlgorithms(upscale, downscale);
     setStatus(!shader.error.isEmpty()?QStringLiteral("OpenNGU → Jinc: %1").arg(shader.error):ok?QStringLiteral("缩放算法：%1").arg(scaler->currentText().section(QStringLiteral("："),1)):QStringLiteral("3FP 缩放算法切换失败，OpenNGU 放大回退 Jinc。"),!ok || !shader.error.isEmpty());
 }
 
 void MainWindow::connectPlayback()
 {
     connect(playButton_, &QPushButton::clicked, this, &MainWindow::togglePlayback);
+    connect(sourcePane_, &PreviewPane::boxSelected, this, [this](const QRect &box) {
+        const int row = pipelineList_->currentRow();
+        for (int i = 0; i < row; ++i) {
+            const auto *node = graph_.at(i);
+            if (!node || !node->enabled) continue;
+            if (QStringList{"crop", "transpose", "resize", "descale", "anime4k", "ncnn_still", "znedi3", "eedi3", "sangnom"}.contains(node->definitionId)) {
+                setStatus(tr("前序节点会改变画面坐标，请在当前节点直接输入像素坐标。"), true);
+                return;
+            }
+        }
+        if (!parameterEditor_->applyPreviewSelection(box)) {
+            setStatus(tr("请先在处理链中选中裁切或支持作用范围的滤镜。"), true);
+            return;
+        }
+        if (graph_.at(row)->definitionId == "crop") selectPipelineRow(row);
+        setStatus(tr("已应用框选范围。"));
+    });
+    decoderButton_->setText(decodeMode_ == 2 ? "3FP-HW" : "3FP-SW");
+    connect(decoderButton_, &QPushButton::clicked, this, [this] {
+        const auto before = sourcePlayer_->snapshot();
+        const unsigned mode = decodeMode_ == 2 ? 1 : 2;
+        if (!sourcePlayer_->setDecodeMode(mode)) {
+            setStatus(sourcePlayer_->lastError(), true);
+            return;
+        }
+        decodeMode_ = mode;
+        vsr::rendererSettings().setValue("preview/decodeMode", mode);
+        decoderButton_->setText(mode == 2 ? "3FP-HW" : "3FP-SW");
+        const auto path = sourcePath_->text();
+        if (path.isEmpty()) return;
+        if (!sourcePlayer_->openFile(path)) {
+            setStatus(sourcePlayer_->lastError(), true);
+            return;
+        }
+        decoderReopenPosition_ = before.position100ns;
+        resumeAfterDecoderSwitch_ = before.state == ThreeFpState::Playing;
+        decoderButton_->setEnabled(false);
+        sourcePrimePending_ = false;
+        timelineSeekPending_ = false;
+        pendingTimelineValue_ = -1;
+    });
     connect(vrrPresent_, &QCheckBox::toggled, this, [this](bool enabled) {
         const bool left = sourcePlayer_->setVrrPresent(enabled);
         const bool right = processedPlayer_->setVrrPresent(enabled);
@@ -1062,18 +1204,16 @@ void MainWindow::connectPlayback()
                                              : QStringLiteral("VRR Pacing 已更新。"));
     });
 
-    const auto wireView = [this](PreviewPane *from, PreviewPane *other, ThreeFpPlayer *first, ThreeFpPlayer *second) {
-        connect(from, &PreviewPane::viewChanged, this, [this, other, first, second](float zoom, float x, float y) {
-            first->setView(zoom, x, y);
-            if (syncView_->isChecked()) {
-                other->adoptView(zoom, x, y);
-                second->setView(zoom, x, y);
-                for(auto &route:additionalRoutes_)route->setView(zoom,x,y);
-            }
+    for (auto *pane : {sourcePane_, processedPane_}) {
+        connect(pane, &PreviewPane::viewChanged, this, [this, pane](float zoom, float x, float y) {
+            auto &player = pane == sourcePane_ ? sourcePlayer_ : processedPlayer_;
+            player->setView(zoom, x, y);
+            syncPreviewView(pane, zoom, x, y);
         });
-    };
-    wireView(sourcePane_, processedPane_, sourcePlayer_.get(), processedPlayer_.get());
-    wireView(processedPane_, sourcePane_, processedPlayer_.get(), sourcePlayer_.get());
+    }
+    connect(syncView_, &QCheckBox::toggled, this, [this](bool enabled) {
+        if (enabled) syncPreviewView(sourcePane_, sourcePane_->zoom(), sourcePane_->pan().x(), sourcePane_->pan().y());
+    });
     connect(sourcePane_, &PreviewPane::redrawRequested, sourcePlayer_.get(), &ThreeFpPlayer::redraw);
     connect(processedPane_, &PreviewPane::redrawRequested, processedPlayer_.get(), &ThreeFpPlayer::redraw);
     connect(sourcePane_, &PreviewPane::pixelHovered, this, [this](int x, int y) { updatePixel(sourcePlayer_.get(), sourcePane_, x, y); });
@@ -1154,6 +1294,11 @@ void MainWindow::openSource()
 
 bool MainWindow::loadSource(const QString &path, bool allowMissing)
 {
+    decoderReopenPosition_ = -1;
+    resumeAfterDecoderSwitch_ = false;
+    decoderButton_->setEnabled(true);
+    sourcePane_->clearSelection();
+    sourcePane_->setVideoSize({});
     playerRangeIn_=playerRangeOut_=-1;
     ++folderScanGeneration_;
     const int folderIndex=sourceChoice_->findData(path);const QSignalBlocker sourceBlocker(sourceChoice_);sourceInputStack_->setCurrentIndex(folderIndex<0?0:1);if(folderIndex>=0)sourceChoice_->setCurrentIndex(folderIndex);
@@ -1164,8 +1309,10 @@ bool MainWindow::loadSource(const QString &path, bool allowMissing)
         setStatus(QStringLiteral("源文件不存在：%1").arg(path), true);
         return false;
     }
+    removeDifferenceRoutes();
     sourcePath_->setText(QDir::toNativeSeparators(path));
     sourcePath_->setToolTip(path);
+    exportProbeSource_.clear();
     if (exportWindow_) exportWindow_->setCurrentSource(path);
     if (!api_.available()) {
         setStatus(api_.errorString(), true);
@@ -1194,6 +1341,7 @@ bool MainWindow::loadSource(const QString &path, bool allowMissing)
     sourceTotalFrames_ = 0;
     sourceFpsNumerator_ = 0;
     sourceFpsDenominator_ = 0;
+    updateTimeGroupBounds();
     vsTotalFrames_ = 0;
     vsFpsNumerator_ = 0;
     vsFpsDenominator_ = 0;
@@ -1235,21 +1383,30 @@ void MainWindow::showScript()
 
 void MainWindow::validateScript()
 {
-    if(routeIndex_>0){renderAdditionalRoute(routeIndex_);return;}
-    if(!routes_[0].visible){frameServer_->unloadScript();processedPlayer_->stop();vsScriptReady_=false;return;}
-    if(!routes_.first().visible)return;
+    if (routeIndex_ > 0) renderAdditionalRoute(routeIndex_);
+    else renderPrimaryRoute();
+}
+
+void MainWindow::renderPrimaryRoute()
+{
+    if(!compareView_->routeDisplayed(0))return;
     frameServer_->initialize();
     if (frameServer_->initializing()) {pendingPreview_=true;setStatus(QStringLiteral("正在初始化 VS / Python…"));return;}
     if (!frameServer_->available()) {setStatus(frameServer_->errorString(), true);return;}
-    auto result=currentScript();
+    auto groups = routeIndex_ == 0 ? currentTimeGroups() : routes_.first().groups;
+    const auto preset = routeIndex_ == 0 ? activePreset_ : routes_.first().preset;
+    const auto source = sourcePath_->text();
+    auto sourceFilter = static_cast<SourceFilter>(sourceFilter_->currentData().toInt());
+    auto result = preset.isEmpty() ? VpyScriptBuilder::buildGroups(source, sourceFilter, groups) : PresetStore::load(preset, source);
+    const auto fullScript = result.script;
     hlslPreviewPackage_.clear();hlslPreviewParameters_.clear();
     processedPlayer_->setCustomShader({});
     if(!hlslPreviewRetryGlSl_){
-        hlslPreviewFallback_.clear();auto groups=currentTimeGroups();
-        bool compatible=activePreset_.isEmpty() && groups.size()==1 && groups.first().script.isEmpty();
-        if(!activePreset_.isEmpty()){
-            QFile file(activePreset_);FilterGraph graph;SourceFilter filter=SourceFilter::Ffms2;
-            compatible=file.open(QIODevice::ReadOnly) && PresetStore::verifiedGraph(QString::fromUtf8(file.readAll()),&graph,&filter);
+        hlslPreviewFallback_.clear();
+        bool compatible=preset.isEmpty() && groups.size()==1 && groups.first().script.isEmpty();
+        if(!preset.isEmpty()){
+            QFile file(preset);FilterGraph graph;
+            compatible=file.open(QIODevice::ReadOnly) && PresetStore::verifiedGraph(QString::fromUtf8(file.readAll()),&graph,&sourceFilter);
             if(compatible)groups={{QStringLiteral("全片"),0,graph}};
         }
         if(compatible){
@@ -1257,21 +1414,19 @@ void MainWindow::validateScript()
             if(!plan.shaderPath.isEmpty()){
                 if(sourcePlayer_->snapshot().isHdrSource)hlslPreviewFallback_=QStringLiteral("HDR 着色器保留 GLSL 色彩顺序。");
                 else {
-                    const auto package=ShaderPackage::enhance(ShaderPackage::prepare(plan.shaderPath),plan.enhancements);
+                    const auto package=ShaderPackage::enhance(ShaderPackage::maskRegions(ShaderPackage::prepare(plan.shaderPath),plan.regions),plan.enhancements);
                     if(package.packagePath.isEmpty())hlslPreviewFallback_=QStringLiteral("HLSL 不兼容，已回退 GLSL：%1").arg(package.error);
                     else {hlslPreviewPackage_=package.packagePath;hlslPreviewParameters_=plan.parameters;groups.first().graph=plan.graph;
-                        result=VpyScriptBuilder::buildGroups(sourcePath_->text(),static_cast<SourceFilter>(sourceFilter_->currentData().toInt()),groups);}
+                        result=VpyScriptBuilder::buildGroups(source,sourceFilter,groups);}
                 }
             }
         }else hlslPreviewFallback_=QStringLiteral("自定义 VPY 或多时间组保留原处理顺序。");
     }
     hlslPreviewRetryGlSl_=false;
+    if (!result.errors.isEmpty()) { setStatus(result.errors.join('\n'), true); return; }
     QString error;const QString path=writePreviewScript(&error,result.script);
     if(path.isEmpty()){setStatus(error,true);return;}
     vsScriptReady_ = false;
-    sourceTotalFrames_ = 0;
-    sourceFpsNumerator_ = 0;
-    sourceFpsDenominator_ = 0;
     vsTotalFrames_ = 0;
     vsFpsNumerator_ = 0;
     vsFpsDenominator_ = 0;
@@ -1288,7 +1443,7 @@ void MainWindow::validateScript()
         return;
     }
     processedPlayer_->setMuted(true);
-    routes_[0].previewScript=currentScript().script;
+    routes_[0].previewScript=fullScript;
     frameServer_->loadScript(result.script, path);
 }
 
@@ -1301,14 +1456,28 @@ void MainWindow::exportCurrentResult()
         });
         exportWindow_->setScriptBuilder([this](const QString &source) {
             const int index=exportWindow_->selectedRoute();
-            if(index<0 || index>=routes_.size())return ScriptBuildResult{{},{QStringLiteral("所选路已移除，请重新选择。")},{}};
+            if(index<0 || index>=routes_.size())return ScriptBuildResult{{},{},{QStringLiteral("所选路已移除，请重新选择。")}};
+            const auto groups = index == routeIndex_ ? currentTimeGroups() : routes_[index].groups;
+            const int group = exportWindow_->selectedTimeGroup();
+            if (group >= 0 && groups.size() > 1)
+                return VpyScriptBuilder::buildGroups(source, static_cast<SourceFilter>(sourceFilter_->currentData().toInt()), groups, group);
             if(index==routeIndex_)return currentScript(source);
             if(!routes_[index].preset.isEmpty()){return PresetStore::load(routes_[index].preset,source);}
             return VpyScriptBuilder::buildGroups(source,static_cast<SourceFilter>(sourceFilter_->currentData().toInt()),routes_[index].groups);
         });
     }
-    exportWindow_->setRoutes(routes_.size(),routeIndex_);
+    QList<QStringList> groupNames;
+    for (int i = 0; i < routes_.size(); ++i) {
+        QStringList names;
+        for (const auto &group : i == routeIndex_ ? currentTimeGroups() : routes_[i].groups) names << group.name;
+        groupNames << names;
+    }
+    exportWindow_->setRoutes(groupNames, routeIndex_);
     exportWindow_->setCurrentSource(sourcePath_->text());
+    if (sourcePlayer_->snapshot().duration100ns > 0) {
+        const auto media = QJsonDocument::fromJson(sourcePlayer_->mediaInfo().toUtf8()).object();
+        exportWindow_->setSourceStreams(media.value("streams").toArray());
+    }
     exportWindow_->showNormal();
     exportWindow_->raise();
     exportWindow_->activateWindow();
@@ -1348,7 +1517,7 @@ void MainWindow::seekTimeline(int sliderValue)
         return;
 
     const auto snap = sourcePlayer_->snapshot();
-    if (snap.duration100ns <= 0)
+    if (snap.duration100ns <= 0 || decoderReopenPosition_ >= 0)
         return;
 
     const int value = std::exchange(pendingTimelineValue_, -1);
@@ -1362,7 +1531,7 @@ void MainWindow::seekTimeline(int sliderValue)
 
 void MainWindow::requestProcessedFrame(int frameIndex)
 {
-    if (!vsScriptReady_ || vsFramePending_ || frameIndex < 0)
+    if (!compareView_->routeDisplayed(0) || !vsScriptReady_ || vsFramePending_ || frameIndex < 0)
         return;
     requestedVsFrame_ = vsTotalFrames_ > 0 ? std::min(frameIndex, vsTotalFrames_ - 1) : frameIndex;
     vsFramePending_ = true;
@@ -1392,11 +1561,48 @@ QString MainWindow::writePreviewScript(QString *error,const QString &script) con
 
 void MainWindow::updatePlaybackState()
 {
-    if(sourcePlayer_)for(auto &route:additionalRoutes_)route->sync(sourcePlayer_->snapshot());
     if (!sourcePlayer_ || sourcePath_->text().isEmpty())
         return;
     const auto snap = sourcePlayer_->snapshot();
-    if(sourceFpsNumerator_<=0 && snap.duration100ns>0){const auto media=QJsonDocument::fromJson(sourcePlayer_->mediaInfo().toUtf8()).object();for(const auto &value:media.value("streams").toArray()){const auto v=value.toObject();if(v.value("type")!="video")continue;sourceFpsNumerator_=v.value("averageFrameRateNumerator").toInteger();sourceFpsDenominator_=v.value("averageFrameRateDenominator").toInteger();if(sourceFpsNumerator_>0&&sourceFpsDenominator_>0){sourceTotalFrames_=int(frameAtPosition100ns(snap.duration100ns,INT_MAX,sourceFpsNumerator_,sourceFpsDenominator_)+1);refreshTimeGroups(timeGroupIndex_);}break;}}
+    for (auto &route : additionalRoutes_) route->sync(snap);
+    for (auto &route : differenceRoutes_) route.preview->sync(snap);
+    if (snap.videoWidth && snap.videoHeight) sourcePane_->setVideoSize(QSize(snap.videoWidth, snap.videoHeight));
+    if (exportWindow_ && snap.duration100ns > 0 && exportProbeSource_ != sourcePath_->text()) {
+        exportProbeSource_ = sourcePath_->text();
+        const auto media = QJsonDocument::fromJson(sourcePlayer_->mediaInfo().toUtf8()).object();
+        exportWindow_->setSourceStreams(media.value("streams").toArray());
+    }
+    if (decoderReopenPosition_ >= 0) {
+        if (snap.state == ThreeFpState::Ready || snap.state == ThreeFpState::Paused) {
+            const auto position = std::exchange(decoderReopenPosition_, -1);
+            timelineSeekGeneration_ = snap.timelineGeneration;
+            timelineSeekPending_ = sourcePlayer_->seek(position);
+            if (!timelineSeekPending_) resumeAfterDecoderSwitch_ = false;
+            decoderButton_->setEnabled(true);
+        } else if (snap.state == ThreeFpState::Failed) {
+            decoderReopenPosition_ = -1;
+            resumeAfterDecoderSwitch_ = false;
+            decoderButton_->setEnabled(true);
+            setStatus(sourcePlayer_->lastError(), true);
+        }
+    }
+    if (snap.decodedVideoFrames > 0)
+        decoderButton_->setText(snap.decodeMode == 2 ? "3FP-HW" : "3FP-SW");
+    if (sourceFpsNumerator_ <= 0 && snap.duration100ns > 0) {
+        const auto media = QJsonDocument::fromJson(sourcePlayer_->mediaInfo().toUtf8()).object();
+        for (const auto &value : media.value("streams").toArray()) {
+            const auto stream = value.toObject();
+            if (stream.value("type") != "video") continue;
+            sourceFpsNumerator_ = stream.value("averageFrameRateNumerator").toInteger();
+            sourceFpsDenominator_ = stream.value("averageFrameRateDenominator").toInteger();
+            if (sourceFpsNumerator_ > 0 && sourceFpsDenominator_ > 0) {
+                sourceTotalFrames_ = int(frameAtPosition100ns(snap.duration100ns, INT_MAX,
+                    sourceFpsNumerator_, sourceFpsDenominator_) + 1);
+                updateTimeGroupBounds();
+            }
+            break;
+        }
+    }
     if(snap.state==ThreeFpState::Ready || snap.state==ThreeFpState::Paused || snap.state==ThreeFpState::Playing)applyPlayerRange();
     if (sourcePrimePending_ && snap.state != ThreeFpState::Opening) {
         updateParameterInputSize();
@@ -1417,6 +1623,7 @@ void MainWindow::updatePlaybackState()
     }
     if (timelineSeekPending_ && snap.timelineGeneration != timelineSeekGeneration_) {
         timelineSeekPending_ = false;
+        if (std::exchange(resumeAfterDecoderSwitch_, false)) sourcePlayer_->play();
         if (pendingTimelineValue_ >= 0)
             seekTimeline(pendingTimelineValue_);
     }

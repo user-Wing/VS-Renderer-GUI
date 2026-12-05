@@ -6,6 +6,10 @@
 #include <QStandardPaths>
 #include <QThread>
 #include <QLibrary>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <QSet>
+#include <cmath>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
@@ -39,6 +43,186 @@ bool isVideoMap(const QString &value)
         value.startsWith(QStringLiteral("0:v:"));
 }
 
+QStringList commandTokens(const QString &command)
+{
+    auto tokens = QProcess::splitCommand(command.trimmed());
+    for (int i = 1; i < tokens.size(); ++i) {
+        const auto &option = tokens[i - 1];
+        if (option == "-c" || option.startsWith("-c:") || option.startsWith("-codec") || option.endsWith("codec"))
+            tokens[i].replace("\\_", "_");
+    }
+    return tokens;
+}
+
+QString encoderFor(const QStringList &tokens, const QString &type, int index)
+{
+    QString encoder;
+    for (int i = 1; i + 1 < tokens.size(); ++i) {
+        const auto &option = tokens[i];
+        if (option == "-c" || option == "-codec" || option == "-" + type + "codec" ||
+            option == "-c:" + type || option == "-codec:" + type ||
+            option == QString("-c:%1:%2").arg(type).arg(index) ||
+            option == QString("-codec:%1:%2").arg(type).arg(index))
+            encoder = tokens[i + 1].toLower();
+    }
+    return encoder;
+}
+
+struct SourceTrack {
+    int index;
+    int typeIndex;
+    QString type;
+    QString layout;
+    QJsonObject tags;
+    QString label() const {
+        const auto description = QStringList{tags.value("language").toString(), tags.value("title").toString()};
+        const auto info = description.join(' ').trimmed();
+        return QString("0:%1:%2%3").arg(type).arg(typeIndex).arg(info.isEmpty() ? QString() : " (" + info + ")");
+    }
+};
+
+QList<SourceTrack> sourceTracks(const QJsonArray &streams)
+{
+    QList<SourceTrack> tracks;
+    QHash<QString, int> counts;
+    for (const auto &entry : streams) {
+        const auto stream = entry.toObject();
+        const auto type = stream.value("type").toString().left(1);
+        if (type.isEmpty()) continue;
+        tracks.append({stream.value("index").toInt(-1), counts[type]++, type,
+                       stream.value("channelLayout").toString(), stream.value("metadata").toObject()});
+    }
+    return tracks;
+}
+
+QList<int> streamMatches(const QString &map, const QList<SourceTrack> &tracks, bool &understood)
+{
+    const QString spec = map.startsWith('-') ? map.mid(1) : map;
+    const QString bare = spec.endsWith('?') ? spec.chopped(1) : spec;
+    if (bare != "0" && !bare.startsWith("0:")) return {};
+    static const QRegularExpression supported("^0(?::([vasdtV])(?::(\\d+|m:[^:]+(?::.*)?))?|:(\\d+)|:(m:[^:]+(?::.*)?))?$");
+    const auto match = supported.match(bare);
+    understood = match.hasMatch() && match.captured(1) != "V";
+    if (!understood) return {};
+    bool absolute = false, relative = false;
+    const int streamIndex = match.captured(3).toInt(&absolute);
+    const int typeIndex = match.captured(2).toInt(&relative);
+    const auto meta = match.captured(4).isEmpty() ? match.captured(2) : match.captured(4);
+    const auto tag = meta.mid(2).section(':', 0, 0);
+    QList<int> found;
+    for (int i = 0; i < tracks.size(); ++i) {
+        const auto &track = tracks[i];
+        if (!match.captured(1).isEmpty() && match.captured(1) != track.type) continue;
+        if ((absolute && track.index != streamIndex) || (relative && track.typeIndex != typeIndex)) continue;
+        if (meta.startsWith("m:") && (!track.tags.contains(tag) ||
+            (meta.count(':') >= 2 && track.tags.value(tag).toString() != meta.section(':', 2)))) continue;
+        found.append(i);
+    }
+    return found;
+}
+
+}
+
+bool ExportPipeline::isVideoEnhancer(const QString &command)
+{
+    auto program = QProcess::splitCommand(command.trimmed()).value(0);
+    program.replace('\\', '/');
+    return QFileInfo(program).completeBaseName().compare("videoenhancer", Qt::CaseInsensitive) == 0;
+}
+
+QString ExportPipeline::videoEnhancerError()
+{
+    return QStringLiteral("错误：你将VideoEnhancer超分参数传入了VSR。请关闭3FUI中的VideoEnhancer插件后重试。");
+}
+
+QString ExportPipeline::ffmpegForCommand(const QString &command, const QString &applicationDirectory, const QString &customFfmpeg)
+{
+    const auto requested = commandTokens(command).value(0);
+    if (requested.isEmpty()) return {};
+    const bool custom = !QFileInfo(requested).isAbsolute() && !customFfmpeg.isEmpty();
+    if (custom && !QFileInfo(customFfmpeg).isFile()) return {};
+    return resolveExecutable(custom ? customFfmpeg : requested, applicationDirectory,
+        QStringLiteral("runtime/ffmpeg/ffmpeg.exe"),
+        QStringLiteral("C:\\PortableSoft\\FFmpegFreeUI ReadyToRun x64\\ffmpeg.exe"));
+}
+
+QStringList ExportPipeline::commandAdvice(const QString &command, const QJsonArray &streams, bool image, QString *hardware)
+{
+    if (hardware) hardware->clear();
+    if (isVideoEnhancer(command)) return {videoEnhancerError()};
+    const auto tokens = commandTokens(command);
+    if (tokens.size() < 2) return {};
+    const auto video = encoderFor(tokens, "v", 0);
+    QStringList messages;
+    if (!image && !tokens.contains("-vn") && !video.isEmpty() && video != "copy") {
+        static const QStringList preferred{"libsvtav1", "libaom-av1", "av1_nvenc", "libvvenc", "av1_qsv"};
+        if (!preferred.contains(video)) messages << QStringLiteral("警告：你正在使用非Pareto最优编码器。");
+        if (video == "libaom-av1" || video == "libvvenc")
+            messages << QStringLiteral("警告：你正在使用极慢的编码器。推荐使用svtav1和av1_nvenc。");
+        if (hardware && (video == "av1_nvenc" || video == "av1_qsv")) *hardware = video;
+    }
+    static const QRegularExpression placebo(R"((?:^|[,;])\s*libplacebo(?:@[^=,;]+)?=(?:[^,;]*:)?(?:custom_shader_\w+|w|h|width|height)=)");
+    for (int i = 1; i + 1 < tokens.size(); ++i) {
+        if ((tokens[i] == "-vf" || tokens[i] == "-filter:v" || tokens[i].startsWith("-filter:v:")) &&
+            placebo.match(tokens[i + 1]).hasMatch()) {
+            messages << QStringLiteral("警告：你正在使用ffmpeg调用libplacebo着色器超分，它会排在VS的后面。");
+            break;
+        }
+    }
+    if (streams.isEmpty()) return messages;
+    const auto tracks = sourceTracks(streams);
+    QList<int> mapped;
+    bool known = true;
+    for (int i = 1; i + 1 < tokens.size(); ++i) {
+        if (tokens[i] != "-map") continue;
+        const auto map = tokens[++i];
+        if (map != "0" && !map.startsWith("0:") && !map.startsWith("-0:")) continue;
+        bool understood = true;
+        const auto matches = streamMatches(map, tracks, understood);
+        known = known && understood;
+        if (map.startsWith('-')) {
+            for (int match : matches) mapped.removeAll(match);
+        } else {
+            mapped += matches;
+            if (understood && matches.isEmpty() && !isVideoMap(map))
+                messages << QStringLiteral("警告：目标视频不存在 %1 流，会自动忽略。").arg(map.endsWith('?') ? map.chopped(1) : map);
+        }
+    }
+    QStringList discarded;
+    for (int i = 0; i < tracks.size(); ++i) {
+        const auto &track = tracks[i];
+        if (track.type != "a" && track.type != "s") continue;
+        if (!mapped.contains(i) || tokens.contains(track.type == "a" ? "-an" : "-sn"))
+            discarded << track.label();
+    }
+    if (known && !discarded.isEmpty())
+        messages << QStringLiteral("警告：原视频的以下音频/字幕流会被丢弃：%1。").arg(discarded.join(QStringLiteral("、")));
+    int audioIndex = 0;
+    for (int index : mapped) {
+        const auto &track = tracks[index];
+        if (track.type != "a" || tokens.contains("-an")) continue;
+        const auto codec = encoderFor(tokens, "a", audioIndex);
+        if ((codec == "libopus" || codec == "opus") && track.layout == "5.1(side)") {
+            bool layoutSet = false;
+            for (int i = 1; i + 1 < tokens.size(); ++i) {
+                const auto &option = tokens[i];
+                const auto &value = tokens[i + 1];
+                for (const auto *key : {"-channel_layout", "-ch_layout", "-ac", "-filter", "-mapping_family"}) {
+                    if (option == key || option == QString(key) + ":a" || option == QString("%1:a:%2").arg(key).arg(audioIndex)) {
+                        if (QString(key) == "-ac") layoutSet |= value.toInt() > 0 && value.toInt() != 6;
+                        else if (QString(key) == "-filter") layoutSet |= (value.contains("channelmap") || value.contains("channel_layout")) && value.contains("5.1") && !value.contains("5.1(side)");
+                        else if (QString(key) == "-mapping_family") layoutSet |= value == "255";
+                        else layoutSet |= value != "5.1(side)";
+                    }
+                }
+                if (option == "-af") layoutSet |= (value.contains("channelmap") || value.contains("channel_layout")) && value.contains("5.1") && !value.contains("5.1(side)");
+            }
+            if (!layoutSet) messages << QStringLiteral("错误：%1 是 5.1(side)，转 Opus 可能导致 -22。请手动将输出声道布局设为 5.1。").arg(track.label());
+        }
+        ++audioIndex;
+    }
+    messages.removeDuplicates();
+    return messages;
 }
 
 ExportPipeline::ExportPipeline(QObject *parent)
@@ -57,6 +241,8 @@ ExportPipeline::ExportPipeline(QObject *parent)
             const auto line = producerBuffer_.left(end).trimmed();
             producerBuffer_.remove(0, end + 1);
             if (line.startsWith("__VSR_DURATION__=")) emit durationKnown(line.mid(17).toDouble());
+            if (awaitingSegment_ && !stopping_ && line.startsWith("__VSR_SEGMENT__="))
+                startSegment(line.mid(16));
         }
     });
     connect(ffmpeg_, &QProcess::readyReadStandardOutput, this, &ExportPipeline::readProgress);
@@ -82,12 +268,15 @@ ExportPipeline::ExportPipeline(QObject *parent)
 
 ExportPlan ExportPipeline::buildPlan(const QString &command, const QString &sourcePath,
                                      const QString &outputPath, const QString &scriptPath,
-                                     const QString &applicationDirectory, const QString &customFfmpeg)
+                                     const QString &applicationDirectory, const QString &customFfmpeg,
+                                     const QJsonArray &streams)
 {
     ExportPlan plan;
-    QString normalized = command.trimmed();
-    QStringList tokens = QProcess::splitCommand(normalized);
-    for(int i=1;i<tokens.size();++i)if(tokens[i-1]=="-c" || tokens[i-1].startsWith("-c:") || tokens[i-1].startsWith("-codec"))tokens[i].replace(QStringLiteral("\\_"),QStringLiteral("_"));
+    if (isVideoEnhancer(command)) {
+        plan.error = videoEnhancerError();
+        return plan;
+    }
+    QStringList tokens = commandTokens(command);
     if (tokens.size() < 2) {
         plan.error = QStringLiteral("请输入完整 FFmpeg 命令。");
         return plan;
@@ -103,10 +292,7 @@ ExportPlan ExportPipeline::buildPlan(const QString &command, const QString &sour
         plan.error = QStringLiteral("自定义 FFmpeg 路径已失效，请在设置中更新或清空。");
         return plan;
     }
-    plan.ffmpegProgram = resolveExecutable(
-        !explicitPath.isAbsolute() && !customFfmpeg.isEmpty() ? customFfmpeg : requestedFfmpeg,
-        applicationDirectory, QStringLiteral("runtime/ffmpeg/ffmpeg.exe"),
-        QStringLiteral("C:\\PortableSoft\\FFmpegFreeUI ReadyToRun x64\\ffmpeg.exe"));
+    plan.ffmpegProgram = ffmpegForCommand(command, applicationDirectory, customFfmpeg);
     plan.vspipeProgram = resolveExecutable(
         QStringLiteral("vspipe.exe"), applicationDirectory,
         QStringLiteral("tools/vapoursynth/Lib/site-packages/vapoursynth/vspipe.exe"));
@@ -132,6 +318,9 @@ ExportPlan ExportPipeline::buildPlan(const QString &command, const QString &sour
         return plan;
     }
 
+    const auto tracks = sourceTracks(streams);
+    static const QRegularExpression indexedMap("^0:[as](?::\\d+)?$");
+    static const QRegularExpression numberedStream("^0:\\d+\\??$");
     int sourceIndex = -1;
     int outputIndex = -1;
     bool videoMapped = false;
@@ -144,8 +333,23 @@ ExportPlan ExportPipeline::buildPlan(const QString &command, const QString &sour
             tokens[i] = QDir::toNativeSeparators(outputPath);
         }
         if (tokens[i] == QStringLiteral("-map") && i + 1 < tokens.size() && isVideoMap(tokens[i + 1])) {
-            tokens[i + 1].replace(0, 1, QLatin1Char('1'));
+            tokens[i + 1] = QStringLiteral("1:v:0?");
             videoMapped = true;
+        } else if (tokens[i] == "-map" && i + 1 < tokens.size()) {
+            auto &map = tokens[i + 1];
+            bool understood = true;
+            const auto matches = streamMatches(map, tracks, understood);
+            if (map == "0") {
+                tokens.insert(i + 2, QStringLiteral("-map"));
+                tokens.insert(i + 3, QStringLiteral("-0:v?"));
+                i += 3;
+            } else if (numberedStream.match(map).hasMatch() && matches.size() == 1 && tracks[matches.first()].type == "v") {
+                map = QStringLiteral("1:v:0?");
+                videoMapped = true;
+            } else if (indexedMap.match(map).hasMatch() || (!tracks.isEmpty() && !map.startsWith('-') &&
+                matches.isEmpty() && understood && map.startsWith("0:") && !map.endsWith('?'))) {
+                map += '?';
+            }
         }
         if ((tokens[i] == QStringLiteral("-filter:v") || tokens[i] == QStringLiteral("-filter:v:0") ||
              tokens[i] == QStringLiteral("-vf")) && i + 1 < tokens.size() &&
@@ -197,6 +401,7 @@ bool ExportPipeline::start(const ExportPlan &plan)
     finishing_ = false;
     stopping_ = false;
     paused_ = false;
+    awaitingSegment_ = plan.timeGroup;
     consumerFinishedEarly_ = false;
     processError_.clear();
     progressBuffer_.clear();
@@ -209,12 +414,49 @@ bool ExportPipeline::start(const ExportPlan &plan)
     vspipe_->start();
     if (!vspipe_->waitForStarted(3000))
         return false;
+    if (plan.timeGroup)
+        return true;
     ffmpeg_->start();
     if (!ffmpeg_->waitForStarted(3000)) {
         vspipe_->kill();
         return false;
     }
     return true;
+}
+
+void ExportPipeline::startSegment(const QByteArray &timing)
+{
+    awaitingSegment_ = false;
+    const auto values = timing.split(',');
+    bool validStart = false, validDuration = false;
+    const double start = values.value(0).toDouble(&validStart);
+    const double duration = values.value(1).toDouble(&validDuration);
+    auto args = ffmpeg_->arguments();
+    const int input = args.indexOf(QStringLiteral("-i"));
+    if (!validStart || !validDuration || !std::isfinite(start) || !std::isfinite(duration) ||
+        start < 0 || duration <= 0 || input < 0 || args.size() <= input + 2) {
+        processError_ = QStringLiteral("无法确定所选时间组的音视频范围。");
+        vspipe_->kill();
+        return;
+    }
+    if (args.contains("-ss") || args.contains("-sseof") || args.contains("-t") || args.contains("-to")) {
+        processError_ = QStringLiteral("时间组已指定导出范围，请移除 FFmpeg 命令中的时间裁剪参数。");
+        vspipe_->kill();
+        return;
+    }
+    if (start > 0) {
+        args.insert(input, QStringLiteral("-ss"));
+        args.insert(input + 1, QString::number(start, 'f', 9));
+    }
+    args.removeAll(QStringLiteral("-shortest"));
+    // Input seeking can leave whole packets before the cut when an audio or
+    // subtitle stream is copied. Do not let those packets shift the VS video.
+    args.insert(args.size() - 1, QStringLiteral("-copypriorss"));
+    args.insert(args.size() - 1, QStringLiteral("0"));
+    args.insert(args.size() - 1, QStringLiteral("-t"));
+    args.insert(args.size() - 1, QString::number(duration, 'f', 9));
+    ffmpeg_->setArguments(args);
+    ffmpeg_->start();
 }
 
 bool ExportPipeline::isRunning() const
@@ -291,7 +533,8 @@ void ExportPipeline::finishIfDone()
     finishing_ = true;
     paused_ = false;
     readProgress();
-    const bool muxed = processError_.isEmpty() && ffmpeg_->exitStatus() == QProcess::NormalExit
+    if (awaitingSegment_ && !stopping_) processError_ = QStringLiteral("未读到所选时间组的范围。");
+    const bool muxed = !awaitingSegment_ && processError_.isEmpty() && ffmpeg_->exitStatus() == QProcess::NormalExit
         && ffmpeg_->exitCode() == 0;
     const bool success = muxed && !stopping_ && (vspipe_->exitCode() == 0 || consumerFinishedEarly_);
     emit finished(success, stopping_

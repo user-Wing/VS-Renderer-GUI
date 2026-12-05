@@ -5,6 +5,7 @@
 #include "graph/VpyScriptBuilder.h"
 #include "graph/FilterGraph.h"
 #include "player/PlayerImage.h"
+#include "player/PlayerSubtitles.h"
 #include "player/PlayerAssociations.h"
 #include "player/PlayerBuiltinProfiles.h"
 #include "render/CustomShader.h"
@@ -83,6 +84,32 @@ private slots:
     void exactSeekTargets(){checkExactSeekTargets();}
     void pausedTransport_data(){QTest::addColumn<int>("mode");QTest::newRow("SW")<<1;QTest::newRow("HW")<<2;}
     void pausedTransport(){checkPausedTransport();}
+    void rapidPauseResume_data(){pausedTransport_data();}
+    void rapidPauseResume(){checkRapidPauseResume();}
+    void naturalPgsMode()
+    {
+        const QString path = qEnvironmentVariable("VSR_TEST_SUP_PATH");
+        if (path.isEmpty()) QSKIP("Set VSR_TEST_SUP_PATH to a PGS with a cue at 1.5 seconds");
+        PlayerSubtitles subtitles;
+        QSignalSpy images(&subtitles, &PlayerSubtitles::imageReady);
+        QSignalSpy errors(&subtitles, &PlayerSubtitles::errorOccurred);
+        subtitles.load(0, path, -1, "hdmv_pgs_subtitle", {});
+        subtitles.render(15'000'000, QSize(896, 544), QSize(1920, 1080), true);
+        QTRY_COMPARE_WITH_TIMEOUT(images.size(), 1, 5000);
+        QVERIFY(errors.isEmpty());
+        const auto blended = qvariant_cast<QImage>(images.first().first());
+        subtitles.render(15'000'000, blended.size(), QSize(1920, 1080), true, false);
+        QTRY_COMPARE_WITH_TIMEOUT(images.size(), 2, 5000);
+        const auto original = qvariant_cast<QImage>(images.last().first());
+        QVERIFY(blended != original);
+        QVERIFY(!blended.text("vsrSubtitleRect").isEmpty());
+        QCOMPARE(qAlpha(blended.pixel(0, 0)), 0);
+        const auto output = qEnvironmentVariable("VSR_SUBTITLE_TEST_OUTPUT");
+        if (!output.isEmpty()) {
+            QVERIFY(blended.save(QDir(output).filePath("pgs-natural.png")));
+            QVERIFY(original.save(QDir(output).filePath("pgs-legacy.png")));
+        }
+    }
     void trackPopupKeyboardAndTransportBounds(){checkTrackPopupKeyboardAndTransportBounds();}
     void cubeMenuVisibleForImages() {
         QTemporaryDir directory;

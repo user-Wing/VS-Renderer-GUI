@@ -2,6 +2,7 @@
 
 #include <QObject>
 #include <QStringList>
+#include <QJsonArray>
 
 class QProcess;
 
@@ -13,6 +14,7 @@ struct ExportPlan {
     QString vspipeProgram;
     QStringList vspipeArguments;
     QString error;
+    bool timeGroup = false;
 };
 
 class ExportPipeline final : public QObject {
@@ -22,7 +24,13 @@ public:
 
     static ExportPlan buildPlan(const QString &command, const QString &sourcePath,
                                 const QString &outputPath, const QString &scriptPath,
-                                const QString &applicationDirectory, const QString &customFfmpeg = {});
+                                const QString &applicationDirectory, const QString &customFfmpeg = {},
+                                const QJsonArray &sourceStreams = {});
+    static QString ffmpegForCommand(const QString &command, const QString &applicationDirectory, const QString &customFfmpeg);
+    static QStringList commandAdvice(const QString &command, const QJsonArray &sourceStreams, bool image,
+                                     QString *hardwareEncoder = nullptr);
+    static bool isVideoEnhancer(const QString &command);
+    static QString videoEnhancerError();
     bool start(const ExportPlan &plan);
     bool isRunning() const;
     void cancel();
@@ -38,6 +46,7 @@ signals:
 private:
     void finishIfDone();
     void readProgress();
+    void startSegment(const QByteArray &timing);
     QByteArray progressBuffer_;
     QByteArray producerBuffer_;
     qint64 frames_ = 0;
@@ -49,6 +58,7 @@ private:
     QProcess *ffmpeg_ = nullptr;
     QProcess *vspipe_ = nullptr;
     bool finishing_ = false;
+    bool awaitingSegment_ = false;
 };
 
 }

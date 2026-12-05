@@ -1,0 +1,192 @@
+diff --git a/FFF.Native/3FP/Core/PlayerSession.cpp b/FFF.Native/3FP/Core/PlayerSession.cpp
+--- a/FFF.Native/3FP/Core/PlayerSession.cpp
++++ b/FFF.Native/3FP/Core/PlayerSession.cpp
+@@ -2502,9 +2502,11 @@
+     if (rawStill_ != nullptr) return FFFResult::Success;
+     const auto state = state_.load();
+     if (state != FFF3FPState::Ready && state != FFF3FPState::Paused &&
+-        state != FFF3FPState::Ended) return FFFResult::InvalidState;
+-    Enqueue([this] {
++        state != FFF3FPState::Ended && state != FFF3FPState::Playing) return FFFResult::InvalidState;
++    return Enqueue([this] {
+         const auto current = state_.load();
++        if (current != FFF3FPState::Ready && current != FFF3FPState::Paused &&
++            current != FFF3FPState::Ended) return;
+         if (current == FFF3FPState::Ended) DoSeek(0);
+         const bool resumeFromDeepPause = videoDecoderReleasedForPause_;
+         if (!RestoreSoftwareVideoDecoderAfterPause()) {
+@@ -2523,29 +2525,35 @@
+             return;
+         }
+         if (ResumeAudioRenderer() != FFFResult::Success) return;
+-        if (videoStream_ >= 0 && !staticImage_ && !clockOnly_.load()) playbackPreroll_ = true;
++        // An ordinary pause leaves the WASAPI queue on the current timeline.
++        // Resume it immediately; startup and seeks still prime the new timeline.
++        const bool bufferedResume = current == FFF3FPState::Paused && !resumeFromDeepPause &&
++            audioRenderer_ && audioRenderer_->Buffered100ns() > 0;
++        if (!bufferedResume && videoStream_ >= 0 && !staticImage_ && !clockOnly_.load())
++            playbackPreroll_ = true;
+         ResetClock(snapshot_.position100ns);
+         ApplyAudioPlaybackPause(true);
+         progressWatchdog_.SetPaused(false, NowMs());
+         progressWatchdog_.MarkPlaying();
+         SetState(FFF3FPState::Playing, "play");
+-    });
+-    return FFFResult::Success;
++    }) ? FFFResult::Success : FFFResult::InvalidState;
+ }
+ FFFResult PlayerSession::Pause() noexcept {
+-    if (state_.load() != FFF3FPState::Playing) return FFFResult::InvalidState;
+-    Enqueue([this] {
++    const auto state = state_.load();
++    if (state != FFF3FPState::Playing && state != FFF3FPState::Paused && state != FFF3FPState::Ready &&
++        state != FFF3FPState::Ended) return FFFResult::InvalidState;
++    return Enqueue([this] {
++        if (state_.load() != FFF3FPState::Playing) return;
+         snapshot_.position100ns = CanJogVideo() && snapshot_.framePts != AV_NOPTS_VALUE ?
+             StreamTimestampPosition100ns(format_,videoStream_,snapshot_.framePts) : ClockPosition();
+-        // A pause leaves the current texture on screen. Future decoded pictures are
+-        // pure residency until resume; keep only the next frame so resume is cheap
+-        // while an 8K 10-bit session stops holding several 50-100 MB pictures.
+-        if (!CanJogVideo()) TrimQueuedVideoForPause();
+-        // The visible queue is only half the residency. A single-route software
+-        // decoder also pins its DPB (8 frame threads × ~25 MB on 4K10), so release
+-        // that context once the queue is trimmed; resume reopens it locally and
+-        // re-primes the current GOP with a seek.
+-        if (!CanJogVideo()) ReleaseSoftwareVideoDecoderForPause();
++        // Keep an SD decoder and its small frame queue warm so a pause does
++        // not have to seek and rebuild the GOP just to resume the same frame.
++        const bool smallVideo = videoDecoder_ &&
++            static_cast<std::int64_t>(videoDecoder_->width) * videoDecoder_->height <= 720 * 576;
++        if (!smallVideo && !CanJogVideo()) {
++            TrimQueuedVideoForPause();
++            ReleaseSoftwareVideoDecoderForPause();
++        }
+         // PumpPlayback only runs in Playing, so while paused the audio borrow's 5 s expiry
+         // is never reconciled (it would otherwise wait until the first tick after resume).
+         // Settle any expired/drained borrow here, before the renderer suspends, so the
+@@ -2557,8 +2565,7 @@
+         SetState(FFF3FPState::Paused, "pause");
+         if (softwareReferenceOnly_ || videoSkipRung_ || appliedSkipRung_) DoSeek(snapshot_.position100ns);
+         EvaluateVideoSkipRung();
+-    });
+-    return FFFResult::Success;
++    }) ? FFFResult::Success : FFFResult::InvalidState;
+ }
+ 
+ FFFResult PlayerSession::DiscardAudioOutput() noexcept {
+@@ -4161,7 +4168,7 @@
+ FFFResult PlayerSession::TempoAudio(AVFrame* frame, const std::int64_t position, const std::int64_t timestampResolution) noexcept {
+     if (frame) audioRenderer_->TapAsr(frame,position);
+     const double rate = playbackRate_.load();
+-    if (rate == 1.0 && !equalizerEnabled_ && !loudnessNormalization_ && waveVolume_ == 1) return frame
++    if (rate == 1.0 && !equalizerEnabled_ && waveVolume_ == 1) return frame
+         ? audioRenderer_->Enqueue(frame, position, timestampResolution, false) : FFFResult::Success;
+     auto origin = tempoOrigin_.load(std::memory_order_relaxed);
+     if (!tempoGraph_) {
+@@ -4220,7 +4227,6 @@
+             if(avfilter_graph_create_filter(&filter,avfilter_get_by_name("volume"),"wave",options.c_str(),nullptr,graph)<0 || avfilter_link(previous,0,filter,0)<0)return abandon();
+             previous=filter;
+         }
+-        if(loudnessNormalization_){AVFilterContext* filter=nullptr;if(avfilter_graph_create_filter(&filter,avfilter_get_by_name("dynaudnorm"),"normalize","f=10:g=3:p=0.95:m=10:r=0.2",nullptr,graph)<0 || avfilter_link(previous,0,filter,0)<0)return abandon();previous=filter;}
+         if (avfilter_link(previous, 0, graphSink, 0) < 0 || avfilter_graph_config(graph, nullptr) < 0) return abandon();
+         tempoGraph_ = graph;
+         tempoInput_ = graphInput;
+@@ -4283,7 +4289,9 @@
+     return FFFResult::Success;
+ }
+ 
+-FFFResult PlayerSession::SetLoudnessNormalization(const bool enabled) noexcept {Enqueue([this,enabled]{if(loudnessNormalization_==enabled)return;loudnessNormalization_=enabled;ResetTempo(AudioMediaPosition(audioRenderer_?audioRenderer_->Position100ns():snapshot_.position100ns));});return FFFResult::Success;}
++FFFResult PlayerSession::SetLoudnessNormalization(const bool enabled) noexcept {
++    return SetAudioLoudness(enabled, -16, 10);
++}
+ FFFResult PlayerSession::ConfigureDecodeBuffer(const std::uint64_t bytes,const std::uint32_t frames) noexcept {
+ #ifdef FFF_SECURITY_REGRESSION_TESTS
+     extern std::atomic<bool> rejectNextDecodeBufferForTest;
+diff --git a/FFF.Native/3FP/Core/PlayerSession.h b/FFF.Native/3FP/Core/PlayerSession.h
+--- a/FFF.Native/3FP/Core/PlayerSession.h
++++ b/FFF.Native/3FP/Core/PlayerSession.h
+@@ -172,7 +172,7 @@
+     std::atomic<std::uint64_t> effectiveDecodeBufferBytes_{0}, residentDecodeBufferBytes_{0};
+     std::atomic<std::size_t> effectiveDecodeBufferFrames_{0};
+     std::atomic<bool> clockOnly_{false};
+-    bool equalizerEnabled_=false,loudnessNormalization_=false;
++    bool equalizerEnabled_=false;
+     FFFResult SetLoudnessNormalization(bool enabled) noexcept;
+     float equalizerGains_[10]{};
+     float waveVolume_=1;
+diff --git a/FFF.Native/3FP/Subtitle/AssSubtitleRenderer.cpp b/FFF.Native/3FP/Subtitle/AssSubtitleRenderer.cpp
+--- a/FFF.Native/3FP/Subtitle/AssSubtitleRenderer.cpp
++++ b/FFF.Native/3FP/Subtitle/AssSubtitleRenderer.cpp
+@@ -281,7 +281,7 @@
+     AssSubtitleRenderer& operator=(const AssSubtitleRenderer&) = delete;
+ 
+     FFFResult Open(const char* path, const char* fontDirectories,
+-        const std::int32_t requestedStream) noexcept {
++        const std::int32_t requestedStream, const char* subRipHeader = nullptr) noexcept {
+         if (path == nullptr || *path == '\0') return FFFResult::InvalidArgument;
+         try {
+             const auto widePath = Utf8ToWide(path);
+@@ -299,7 +299,7 @@
+ 
+             lastLibassMessage_.clear();
+             if (requestedStream >= 0) {
+-                track_ = ReadContainerTrack(path, requestedStream);
++                track_ = ReadContainerTrack(path, requestedStream, subRipHeader);
+             } else {
+                 auto script = NormalizeAssScriptEncoding(ReadFile(std::filesystem::path(widePath)));
+                 if (script.empty()) return Fail("The ASS subtitle file is empty.");
+@@ -393,7 +393,7 @@
+     const std::string& LastError() const noexcept { return lastError_; }
+ 
+ private:
+-    ASS_Track* ReadContainerTrack(const char* path, const std::int32_t requestedStream) {
++    ASS_Track* ReadContainerTrack(const char* path, const std::int32_t requestedStream, const char* subRipHeader) {
+         AVFormatContext* format = nullptr;
+         std::unique_ptr<SharedFileInput> sharedInput;
+         AVCodecContext* decoder = nullptr;
+@@ -500,6 +500,9 @@
+                     ass_process_codec_private(track,
+                         reinterpret_cast<char*>(stream->codecpar->extradata),
+                         stream->codecpar->extradata_size);
++            } else if (stream->codecpar->codec_id == AV_CODEC_ID_SUBRIP && subRipHeader != nullptr) {
++                ass_process_data(track, const_cast<char*>(subRipHeader),
++                    static_cast<int>(std::strlen(subRipHeader)));
+             } else {
+                 static constexpr char DefaultHeader[] =
+                     "[Script Info]\nScriptType: v4.00+\nPlayResX: 384\nPlayResY: 288\n"
+@@ -822,16 +825,31 @@
+ 
+ }
+ 
+-FFFResult FFF3FP_OpenAssSubtitle(const char* path, const char* fontDirectories,
+-    const std::int32_t stream, FFF3FPAssSubtitleHandle* output) noexcept {
++namespace {
++FFFResult OpenAssSubtitle(const char* path, const char* fontDirectories, const std::int32_t stream,
++    const char* subRipHeader, FFF3FPAssSubtitleHandle* output) noexcept {
+     if (output == nullptr) return FFFResult::InvalidArgument;
+     *output = nullptr;
+     try {
+         auto renderer = std::make_unique<AssSubtitleRenderer>();
+-        const auto result = renderer->Open(path, fontDirectories, stream);
++        const auto result = renderer->Open(path, fontDirectories, stream, subRipHeader);
+         *output = renderer.release();
+         return result;
+     } catch (...) { return FFFResult::NativeFailure; }
++}
++
++}
++
++FFFResult FFF3FP_OpenAssSubtitle(const char* path, const char* fontDirectories,
++    const std::int32_t stream, FFF3FPAssSubtitleHandle* output) noexcept {
++    return OpenAssSubtitle(path, fontDirectories, stream, nullptr, output);
++}
++
++extern "C" __declspec(dllexport) FFFResult VSR3FP_OpenSubRipSubtitle(const char* path,
++    const char* fontDirectories, const std::int32_t stream, const char* header,
++    FFF3FPAssSubtitleHandle* output) noexcept {
++    if (stream < 0 || header == nullptr || std::strlen(header) > 8192) return FFFResult::InvalidArgument;
++    return OpenAssSubtitle(path, fontDirectories, stream, header, output);
+ }
+ 
+ FFFResult FFF3FP_SetAssFallbackFont(const FFF3FPAssSubtitleHandle renderer, const char* family) noexcept {

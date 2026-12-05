@@ -72,6 +72,11 @@ QString emitNode(const FilterNode &node, bool gpu = true)
     const auto &p = node.parameters;
     if (node.definitionId == "trim")
         return QString("clip = core.std.Trim(clip, first=%1, last=%2)").arg(number(p, "first"), number(p, "last"));
+    if (node.definitionId == "crop" && p.value("cropBox").toList().size() == 4) {
+        const auto box = p.value("cropBox").toList();
+        return QString("clip = _vsr_crop_box(clip, %1, %2, %3, %4)")
+            .arg(box[0].toInt()).arg(box[1].toInt()).arg(box[2].toInt()).arg(box[3].toInt());
+    }
     if (node.definitionId == "crop")
         return QString("clip = core.std.Crop(clip, left=%1, right=%2, top=%3, bottom=%4)")
             .arg(number(p, "left"), number(p, "right"), number(p, "top"), number(p, "bottom"));
@@ -92,17 +97,18 @@ QString emitNode(const FilterNode &node, bool gpu = true)
             .arg(kernel, number(p, "width"), number(p, "height"), suffix);
     }
     if(node.definitionId=="ncnn_still")return QString("clip = _vsr_ncnn(clip, globals().get('_vsr_directory', %1), %2, %3)").arg(VpyScriptBuilder::pythonString(QCoreApplication::applicationDirPath()),VpyScriptBuilder::pythonString(p.value("model").toString()),number(p,"gpu"));
-    if (node.definitionId == "anime4k") {
+    if (FilterCatalog::isShader(node.definitionId)) {
+        const bool regional = node.definitionId == "anime4k_region";
         const double scale = std::clamp(p.value("scale").toString().section(QChar(0x00d7), 0, 0).toDouble(), .5, 4.0);
         QString dimensions=QString("width=max(2, int(clip.width * %1)), height=max(2, int(clip.height * %1))").arg(scale);
-        if(p.value("output_mode").toString()=="指定分辨率"){
+        if(!regional && p.value("output_mode").toString()=="指定分辨率"){
             const int width=std::clamp(p.value("width",1920).toInt(),2,65536),height=std::clamp(p.value("height",1080).toInt(),2,65536);
             dimensions=QString("width=%1, height=%2").arg(width).arg(height);
             if(p.value("keep_aspect",true).toBool())dimensions=p.value("dimension_axis","width").toString()=="height"
                 ?QString("width=max(2, int(%1 * clip.width / clip.height + 0.5)), height=%1").arg(height)
                 :QString("width=%1, height=max(2, int(%1 * clip.height / clip.width + 0.5))").arg(width);
         }
-        return QString("if clip.format.color_family != vs.YUV: clip = core.resize.Bicubic(clip, format=vs.YUV444P16, **({'matrix': _vsr_matrix(clip)} if clip.format.color_family == vs.RGB else {}))\n"
+        const QString shader = QString("if clip.format.color_family != vs.YUV: clip = core.resize.Bicubic(clip, format=vs.YUV444P16, **({'matrix': _vsr_matrix(clip)} if clip.format.color_family == vs.RGB else {}))\n"
                        "if clip.format.bits_per_sample != 16 or clip.format.sample_type != vs.INTEGER: clip = core.resize.Point(clip, format=clip.format.replace(bits_per_sample=16, sample_type=vs.INTEGER))\n"
                        "_shader_path = %1\n"
                        "if os.path.isfile(_shader_path):\n"
@@ -130,6 +136,12 @@ QString emitNode(const FilterNode &node, bool gpu = true)
                  ? VpyScriptBuilder::pythonString(p.value("shader").toString())
                  : QString("os.path.join(globals().get('_vsr_directory', %1), 'shaders', %2)")
                      .arg(VpyScriptBuilder::pythonString(QCoreApplication::applicationDirPath()), VpyScriptBuilder::pythonString(p.value("mode").toString()=="anime4k-v4-a.glsl" ? QString("anime4k-mode-a.glsl") : p.value("mode").toString())))).arg(dimensions);
+        if (!regional) return shader;
+        return QStringLiteral("_vsr_shader_input = clip\n") + shader + QStringLiteral(
+            "\nclip = core.resize.Lanczos(clip, width=_vsr_shader_input.width, height=_vsr_shader_input.height,"
+            " format=_vsr_shader_input.format.id, filter_param_a=3, **({'matrix_in': _vsr_matrix(_vsr_shader_input)}"
+            " if _vsr_shader_input.format.color_family == vs.RGB else {}))"
+            "\nclip = core.std.CopyFrameProps(clip, _vsr_shader_input)");
     }
     if (node.definitionId == "qtgmc" || node.definitionId == "smdegrain") {
         const auto prepare=QStringLiteral("import havsfunc as haf\nclip = core.resize.Point(clip, format=vs.YUV444P16, **({'matrix': _vsr_matrix(clip)} if clip.format.color_family == vs.RGB else {}))\n");
@@ -367,7 +379,7 @@ ScriptBuildResult VpyScriptBuilder::build(const QString &sourcePath, SourceFilte
         "        return out\n"
         "    return core.std.ModifyFrame(c, clips=[c, next_stats, prev_stats], selector=mark)\n");
     if (std::any_of(graph.nodes().cbegin(), graph.nodes().cend(), [](const FilterNode &node) {
-        return node.enabled && (node.definitionId == "anime4k" || node.definitionId == "ccd" ||
+        return node.enabled && (FilterCatalog::isShader(node.definitionId) || node.definitionId == "ccd" ||
                                node.definitionId == "rife" || node.definitionId == "mvtools" || node.definitionId == "qtgmc" || node.definitionId == "smdegrain" || node.definitionId == "bm3d");
     })) body << QStringLiteral(R"PY(
 def _vsr_matrix(c):
@@ -449,7 +461,9 @@ def _vsr_rife(c, model, factor, gpu, threads, scene, scale):
             result.errors.append(QString("未知滤镜节点：%1").arg(node.definitionId));
             continue;
         }
-        if(node.definitionId=="anime4k" && QFileInfo(node.parameters.value("shader").toString()).suffix().compare("hlsl",Qt::CaseInsensitive)==0){result.errors.append(QStringLiteral("原生 HLSL 需要位于处理链末尾并启用原生预览；VapourSynth 编码导出请选择 GLSL。"));continue;}
+        const auto regions = FilterCatalog::supportsRegions(node.definitionId) ? activeFilterRegions(node.parameters) : QVariantList{};
+        if (node.definitionId == "anime4k_region" && regions.isEmpty()) continue;
+        if(FilterCatalog::isShader(node.definitionId) && QFileInfo(node.parameters.value("shader").toString()).suffix().compare("hlsl",Qt::CaseInsensitive)==0){result.errors.append(QStringLiteral("原生 HLSL 需要位于处理链末尾并启用原生预览；VapourSynth 编码导出请选择 GLSL。"));continue;}
         namespaces.insert(definition->pluginNamespace);
         if(node.definitionId=="qtgmc"){namespaces.insert("znedi3");namespaces.insert("rgvs");namespaces.insert("misc");}
         if(node.definitionId=="sharpen_edges" || node.definitionId=="crispen_edges" || node.definitionId=="enhance_detail") namespaces.insert(QStringLiteral("placebo"));
@@ -462,6 +476,20 @@ def _vsr_rife(c, model, factor, gpu, threads, scene, scale):
         if (line.isEmpty()) {
             result.errors.append(QString("节点尚无脚本映射：%1").arg(definition->name));
             continue;
+        }
+        QStringList shapes;
+        for (const auto &entry : regions) {
+            const auto region = entry.toMap();
+            QStringList fields;
+            for (const auto *key : {"shape", "x1", "y1", "x2", "y2", "radius", "corner"})
+                fields << QString::number(region.value(key).toInt());
+            shapes << "(" + fields.join(", ") + ")";
+        }
+        if (!shapes.isEmpty()) {
+            const auto function = QString("_vsr_local_%1").arg(emitted + 1);
+            line.replace("\n", "\n    ");
+            line = QString("def %1(clip):\n    %2\n    return clip\nclip = _vsr_regions(clip, %1, [%3])")
+                .arg(function, line, shapes.join(", "));
         }
         body << QString() << QString("# %1. %2").arg(++emitted).arg(definition->name) << line;
         if(node.definitionId!="sharpen_edges"&&node.definitionId!="crispen_edges"&&node.definitionId!="enhance_detail")body << QString("_vsr_trace.append(%1 + ' → ' + str(clip.width) + 'x' + str(clip.height) + ' · ' + clip.format.name + ' · ' + str(clip.fps_num) + '/' + str(clip.fps_den) + ' fps')").arg(pythonString(definition->name));
@@ -476,12 +504,22 @@ def _vsr_rife(c, model, factor, gpu, threads, scene, scale):
     result.script = body.join('\n') + '\n';
     if(result.script.contains("clip = _vsr_sharpen(")) {QFile helper(":/filters/gpu-sharpen.py");if(helper.open(QIODevice::ReadOnly))result.script.prepend(QString::fromUtf8(helper.readAll())+'\n');}
     if(result.script.contains("clip = _vsr_ncnn(")){QFile helper(":/filters/ncnn-filter.py");if(helper.open(QIODevice::ReadOnly))result.script.prepend(QString::fromUtf8(helper.readAll())+'\n');}
+    if (result.script.contains("clip = _vsr_regions(") || result.script.contains("clip = _vsr_crop_box(")) {
+        QFile helper(":/filters/regions.py");
+        if (helper.open(QIODevice::ReadOnly)) result.script.prepend(QString::fromUtf8(helper.readAll()) + '\n');
+        else result.errors << QStringLiteral("缺少局部滤镜运行资源。");
+    }
     result.script = networkSource(fuseSharpen(result.script),sourcePath);
     return result;
 }
 
 ScriptBuildResult VpyScriptBuilder::buildGroups(const QString &sourcePath, SourceFilter sourceFilter,
-                                               const QList<FilterTimeGroup> &groups) {
+                                               const QList<FilterTimeGroup> &groups, int selectedGroup) {
+    if (selectedGroup >= groups.size() && selectedGroup >= 0) {
+        ScriptBuildResult invalid;
+        invalid.errors << QStringLiteral("所选时间组已移除。");
+        return invalid;
+    }
     if(groups.size()==1 && groups.first().startSeconds==0 && groups.first().startFrame<=0 && groups.first().script.isEmpty())return build(sourcePath,sourceFilter,groups.first().graph);
     ScriptBuildResult result=build(sourcePath,sourceFilter,FilterGraph());
     if(!result.errors.isEmpty())return result;
@@ -489,11 +527,13 @@ ScriptBuildResult VpyScriptBuilder::buildGroups(const QString &sourcePath, Sourc
     result.script.remove("src.set_output(1)\n");result.script.remove("clip.set_output(0)\n");
     if(std::any_of(groups.begin(),groups.end(),[](const FilterTimeGroup &group){return !group.script.isEmpty();}))
         result.script.prepend("_vsr_directory = globals().get('_vsr_directory', "+pythonString(QCoreApplication::applicationDirPath())+")\n");
+    result.timeGroup = selectedGroup >= 0 && groups.size() > 1;
     result.script+="\n_vsr_parts = []\n";
     for(int i=0;i<groups.size();++i){
         if(groups[i].startSeconds<0 || groups[i].startFrame < -1){result.errors<<QStringLiteral("时间组起点无效。");return result;}
         if(i && groups[i].startFrame>=0 && groups[i-1].startFrame>=0 && groups[i].startFrame<=groups[i-1].startFrame){result.errors<<QStringLiteral("时间组起点必须按帧递增。");return result;}
         if(i && groups[i].startFrame<0 && groups[i-1].startFrame<0 && groups[i].startSeconds<=groups[i-1].startSeconds){result.errors<<QStringLiteral("时间组起点必须递增。");return result;}
+        if (selectedGroup >= 0 && i != selectedGroup) continue;
         auto part=build(sourcePath,sourceFilter,groups[i].graph);
         if(!groups[i].script.isEmpty())part.script=groups[i].script;
         result.errors+=part.errors;
@@ -522,6 +562,11 @@ ScriptBuildResult VpyScriptBuilder::buildGroups(const QString &sourcePath, Sourc
         "    if (_vsr_part.width, _vsr_part.height, _vsr_part.format, _vsr_part.fps) != (_vsr_first.width, _vsr_first.height, _vsr_first.format, _vsr_first.fps):\n"
         "        raise ValueError('Time groups must produce the same resolution, pixel format and FPS')\n"
         "clip = core.std.Splice(_vsr_parts, mismatch=False)\nsrc.set_output(1)\nclip.set_output(0)\n");
+    if (result.timeGroup)
+        result.script += QStringLiteral(
+            "import sys\n"
+            "print('__VSR_SEGMENT__=' + str(_vsr_begin * src.fps_den / src.fps_num)"
+            " + ',' + str(clip.num_frames * clip.fps_den / clip.fps_num), file=sys.stderr, flush=True)\n");
     return result;
 }
 

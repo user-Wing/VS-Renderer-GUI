@@ -11,6 +11,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QJsonObject>
 #include <QProcess>
 #include <QSignalSpy>
 #include <QStandardPaths>
@@ -24,6 +25,27 @@ using namespace vsr;
 class TestExportPipeline final : public QObject {
     Q_OBJECT
 private slots:
+    void commandAdviceFollowsMappedTracks()
+    {
+        const QJsonArray streams{
+            QJsonObject{{"type", "video"}, {"index", 0}},
+            QJsonObject{{"type", "audio"}, {"index", 1}, {"channelLayout", "5.1(side)"}},
+            QJsonObject{{"type", "audio"}, {"index", 2}, {"channelLayout", "stereo"}},
+            QJsonObject{{"type", "subtitle"}, {"index", 3}},
+        };
+        const auto command = QStringLiteral("ffmpeg -i <输入文件> -map 0:v -map 0:a:0 -map 0:s:8 "
+            "-c:a:0 libopus -c:v libaom-av1 -vf libplacebo=w=1920:h=1080 <输出文件>");
+        const auto messages = ExportPipeline::commandAdvice(command, streams, false).join('\n');
+        QVERIFY(messages.contains("5.1(side)") && messages.contains("-22"));
+        QVERIFY(messages.contains("0:a:1") && messages.contains("0:s:0"));
+        QVERIFY(messages.contains("0:s:8"));
+        QVERIFY(messages.contains(QStringLiteral("VS的后面")));
+        QVERIFY(messages.contains(QStringLiteral("极慢")));
+        QVERIFY(!ExportPipeline::commandAdvice(command + " -ch_layout:a:0 5.1", streams, false).join('\n').contains("-22"));
+        QVERIFY(ExportPipeline::commandAdvice("\"C:\\Program Files\\VideoEnhancer.exe\" --input a", streams, false)
+            .contains(ExportPipeline::videoEnhancerError()));
+    }
+
     void submitForCrashFixture(){
         const auto root=qEnvironmentVariable("VSR_GUI_WORKER_FIXTURE");if(root.isEmpty())QSKIP("Only launched by bounded GUI-death test driver");QDir dir(root);ExportWindow window;QString error;const auto command=QString("\"%1\" -i <输入文件> -c:v ffv1 <输出文件>").arg(dir.filePath("muxer.exe"));QVERIFY2(window.addJob(command,dir.filePath("out.mkv"),dir.filePath("source.mkv"),"# frozen producer fixture",30,&error),qPrintable(error));QTest::qWait(120000);
     }

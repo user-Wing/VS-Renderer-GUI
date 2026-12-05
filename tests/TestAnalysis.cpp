@@ -751,10 +751,41 @@ private slots:
         QVERIFY(window.addRoute());QTest::qWait(700);QVERIFY(!window.vsScriptReady_);QCOMPARE(window.additionalRoutes_[0]->snapshot().presentedVideoFrames,0ull);
         auto *view=window.compareView_->findChild<MultiCompareView*>();QCOMPARE(view->pane(2)->findChild<QLabel*>("previewPlaceholder")->text(),hint);
         QVERIFY(window.addRoute());QTest::qWait(700);for(const auto &route:window.additionalRoutes_)QCOMPARE(route->snapshot().presentedVideoFrames,0ull);
-        for(int i=1;i<4;++i){bool title=false;for(auto *label:view->pane(i)->findChildren<QLabel*>())title|=label->text()==QString("路%1").arg(i);QVERIFY(title);}
+        for (int i = 1; i < 4; ++i) {
+            auto *picker = view->findChild<QComboBox *>(QString("rendererPreviewRouteSelector%1").arg(i));
+            QVERIFY(picker && picker->isVisible());
+            QCOMPARE(picker->currentText(), QString("路 %1").arg(i));
+        }
         window.validateScript();QTRY_VERIFY_WITH_TIMEOUT(window.additionalRoutes_[1]->snapshot().presentedVideoFrames>0,20000);QCOMPARE(window.additionalRoutes_[0]->snapshot().presentedVideoFrames,0ull);QVERIFY(!window.vsScriptReady_);
         QVERIFY(window.loadSource(file));QTest::qWait(700);for(int i=1;i<4;++i)QCOMPARE(view->pane(i)->findChild<QLabel*>("previewPlaceholder")->text(),hint);
         window.removeRoute();window.removeRoute();bool processed=false;for(auto *label:window.processedPane_->findChildren<QLabel*>())processed|=label->text()=="处理后";QVERIFY(processed);
+    }
+    void removingHiddenRoutesKeepsDifferenceFrames()
+    {
+        QTemporaryDir directory;
+        const auto file = directory.filePath("difference.mkv");
+        QProcess ff;
+        ff.start("ffmpeg", {"-v", "error", "-f", "lavfi", "-i", "testsrc2=size=128x72:rate=24",
+                            "-t", "1", "-c:v", "ffv1", file});
+        QVERIFY(ff.waitForFinished(15000));
+        QCOMPARE(ff.exitCode(), 0);
+
+        MainWindow window;
+        window.show();
+        QVERIFY(window.loadSource(file));
+        window.createDifferenceRoutes(0);
+        QCOMPARE(window.differenceRoutes_.size(), size_t(2));
+        auto *before = window.differenceRoutes_[0].preview.get();
+        auto *after = window.differenceRoutes_[1].preview.get();
+        QTRY_VERIFY_WITH_TIMEOUT(before->hasFrame() && after->hasFrame(), 20000);
+        QVERIFY(window.addRoute());
+        QVERIFY(window.addRoute());
+        QVERIFY(window.compareView_->routeDisplayed(3) && window.compareView_->routeDisplayed(4));
+        for (const int remaining : {2, 1}) {
+            window.removeRoute();
+            QCOMPARE(window.routes_.size(), remaining);
+            QVERIFY(before->hasFrame() && after->hasFrame());
+        }
     }
     void previewInitializationKeepsRequestedRoute(){
         QTemporaryDir directory;const auto file=directory.filePath("pending.mkv");QProcess ff;ff.start("ffmpeg",{"-v","error","-f","lavfi","-i","testsrc2=size=128x72:rate=24","-t","3","-c:v","ffv1",file});QVERIFY(ff.waitForFinished(15000));QCOMPARE(ff.exitCode(),0);
@@ -773,7 +804,12 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(window.additionalRoutes_[1]->snapshot().presentedVideoFrames>0,20000);
         QCOMPARE(window.processedPlayer_->snapshot().videoWidth,64u);QCOMPARE(window.additionalRoutes_[0]->snapshot().videoWidth,48u);QCOMPARE(window.additionalRoutes_[1]->snapshot().videoWidth,32u);
         window.selectRoute(1);QVERIFY(window.currentScript().script.contains("width=48"));window.selectRoute(0);QVERIFY(window.currentScript().script.contains("width=64"));
-        window.findChild<QPushButton*>("rendererHideRoute")->click();QVERIFY(!window.vsScriptReady_);window.validateScript();QVERIFY(!window.vsScriptReady_);window.findChild<QPushButton*>("rendererShowRoute")->click();
+        window.findChild<QPushButton *>("rendererHideRoute")->click();
+        QVERIFY(!window.compareView_->routeDisplayed(0));
+        window.validateScript();
+        QVERIFY(!window.compareView_->routeDisplayed(0));
+        window.findChild<QPushButton *>("rendererShowRoute")->click();
+        QVERIFY(window.compareView_->routeDisplayed(0));
         window.removeRoute();QCOMPARE(window.routes_.size(),2);QVERIFY(window.currentScript().script.contains("width=48"));
     }
 

@@ -2,10 +2,13 @@
 
 #include <QWidget>
 #include <QSize>
+#include <QVariant>
 
 class QGridLayout;
 class QSpinBox;
 class QCheckBox;
+class QComboBox;
+class QTableWidget;
 
 namespace vsr {
 
@@ -18,6 +21,7 @@ public:
     explicit ParameterEditor(QWidget *parent = nullptr);
     void setNode(const FilterDefinition *definition, const FilterNode *node);
     void setInputSize(QSize size);
+    bool applyPreviewSelection(const QRect &box);
 
 signals:
     void parameterChanged(const QString &parameterId, const QVariant &value);
@@ -27,12 +31,19 @@ protected:
 private:
     void updateTextHeights();
     void clear();
+    void buildRegionRows();
     QGridLayout *form_ = nullptr;
     QSize inputSize_;
     QSpinBox *shaderWidth_ = nullptr;
     QSpinBox *shaderHeight_ = nullptr;
     QCheckBox *keepAspect_ = nullptr;
     QString dimensionAxis_;
+    QTableWidget *regionTable_ = nullptr;
+    QCheckBox *regionsEnabled_ = nullptr;
+    QComboBox *regionShape_ = nullptr;
+    QVariantList regions_;
+    bool rebuildingRegionRows_ = false;
+    bool cropMode_ = false;
 };
 
 }

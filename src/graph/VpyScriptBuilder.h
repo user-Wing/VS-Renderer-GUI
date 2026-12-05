@@ -18,6 +18,7 @@ struct ScriptBuildResult {
     QString script;
     QStringList requiredNamespaces;
     QStringList errors;
+    bool timeGroup = false;
 };
 
 class VpyScriptBuilder final {
@@ -25,7 +26,7 @@ public:
     static ScriptBuildResult build(const QString &sourcePath, SourceFilter sourceFilter,
                                    const FilterGraph &graph);
     static ScriptBuildResult buildGroups(const QString &sourcePath, SourceFilter sourceFilter,
-                                         const QList<FilterTimeGroup> &groups);
+                                         const QList<FilterTimeGroup> &groups, int selectedGroup = -1);
     static QString pythonString(const QString &value);
     static QString cubeHelper();
     static QString upgradeSharpen(const QString &script, const FilterGraph &graph);

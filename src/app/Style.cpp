@@ -7,11 +7,8 @@ QString applicationStyleSheet(bool dark)
 {
     auto sheet = QStringLiteral(R"(
         QMainWindow, QWidget { background: #f3f3f3; color: #1b1b1b; }
-        QWidget#processingSidebar, QWidget#rendererParameterPanel { background: #ffffff; }
+        QWidget#processingSidebar { background: #ffffff; }
         QWidget#processingSidebar { border-right: 1px solid #d1d1d1; }
-        QWidget#parameterEditor, QWidget#parameterEditor QWidget { background: #ffffff; }
-        QWidget#parameterEditor QComboBox, QWidget#parameterEditor QSpinBox, QWidget#parameterEditor QDoubleSpinBox, QWidget#parameterEditor QLineEdit { background: #f3f3f3; }
-        QWidget#parameterEditor QComboBox:hover { background: #f0f0f0; }
         QToolBar { background: #f9f9f9; border: 0; border-bottom: 1px solid #d1d1d1; spacing: 4px; padding: 5px 8px; }
         QToolButton, QPushButton, QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit {
             min-height: 28px; border: 1px solid #c8c8c8; border-radius: 3px; background: #ffffff; padding: 0 8px;
@@ -41,6 +38,15 @@ QString applicationStyleSheet(bool dark)
         QMenu::item:selected, QComboBox QAbstractItemView::item:selected, QComboBox QAbstractItemView::item:hover { background: #d9ebf7; color: #111111; }
         QStatusBar { background: #f9f9f9; border-top: 1px solid #d1d1d1; }
         QToolTip { color: #111111; background: #ffffff; border: 1px solid #8a8a8a; padding: 4px; }
+        QWidget#rendererParameterPanel, QWidget#rendererParameterPanel QLabel,
+        QScrollArea#rendererParameters, QWidget#parameterEditor, QWidget#parameterEditor QWidget {
+            background: transparent;
+        }
+        QWidget#parameterEditor QComboBox:hover, QWidget#parameterEditor QPushButton:hover { background: #f0f0f0; }
+        QWidget#parameterEditor QPushButton:pressed { background: #e5e5e5; }
+        QWidget#parameterEditor QComboBox QAbstractItemView { background: #ffffff; }
+        QTableWidget#filterRegions { border: 0; }
+        QTableWidget#filterRegions::item:selected { background: rgba(0, 103, 192, 53); border-left: 2px solid #0067c0; }
     )");
     if (dark) {
         const std::pair<const char *, const char *> colors[] = {

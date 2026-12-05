@@ -51,22 +51,36 @@
 #include <QMessageBox>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QCryptographicHash>
 #include <algorithm>
 #include <QFutureWatcher>
 #include <QtConcurrentRun>
 
 namespace vsr {
 namespace {
-QVariantMap subtitleStyle(QSettings &settings) {QVariantMap out;for(const auto &key:settings.allKeys())if(key.startsWith("subtitle/style/"))out.insert(key.mid(15),settings.value(key));return out;}
+QString videoSubtitleStyleKey(const QString &source) {
+    return "subtitle/videoStyles/"+QString::fromLatin1(QCryptographicHash::hash(source.toUtf8(),QCryptographicHash::Sha256).toHex());
+}
+QVariantMap subtitleStyle(QSettings &settings,const QString &source) {
+    if(!source.isEmpty()) {
+        const auto saved=settings.value(videoSubtitleStyleKey(source)).toMap();
+        if(!saved.isEmpty())return saved;
+    }
+    settings.beginGroup("subtitle/style");
+    QVariantMap style;
+    for(const auto &key:settings.childKeys())style.insert(key,settings.value(key));
+    settings.endGroup();
+    return style;
+}
 }
 void PlayerWindow::selectSubtitle(int slot,int stream) {
     if(slot==0)primarySubtitle_=stream;else secondarySubtitle_=stream;
     settings_->setValue(slot==0?"subtitle/primary":"subtitle/secondary",stream);
     if(stream==-1) {subtitles_->load(slot,{},-1,{},{});return;}
     const auto external=slot==0?externalSubtitle_:externalSecondarySubtitle_;
-    if(stream==-2 && !external.isEmpty()) {QString codec=QFileInfo(external).suffix().toLower();for(const auto &entry:externalSubtitleTracks_[slot])if(entry.toObject().value("index").toInt()==externalSubtitleIndex_[slot])codec=entry.toObject().value("codec_name").toString();subtitles_->load(slot,external,externalSubtitleIndex_[slot],codec,subtitleStyle(*settings_));return;}
+    if(stream==-2 && !external.isEmpty()) {QString codec=QFileInfo(external).suffix().toLower();for(const auto &entry:externalSubtitleTracks_[slot])if(entry.toObject().value("index").toInt()==externalSubtitleIndex_[slot])codec=entry.toObject().value("codec_name").toString();subtitles_->load(slot,external,externalSubtitleIndex_[slot],codec,subtitleStyle(*settings_,source_));return;}
     QString codec;for(const auto &entry:media_.value("streams").toArray()){const auto item=entry.toObject();if(item.value("index").toInt()==stream){codec=item.value("codec").toString();break;}}
-    subtitles_->load(slot,mediaInput_,stream,codec,subtitleStyle(*settings_));
+    subtitles_->load(slot,mediaInput_,stream,codec,subtitleStyle(*settings_,source_));
 }
 void PlayerWindow::attachSubtitle(const QString &path,int slot) {
     if(!deferred_.isEmpty()) {deferredSubtitle_=path;deferredSubtitleSlot_=slot;return;}
@@ -361,7 +375,9 @@ QMenu *PlayerWindow::buildPlayerMenu(bool catalog) {
     subtitles->addAction(tr("切换首 / 次字幕"),this,[this]{{const auto primary=primarySubtitle_;std::swap(externalSubtitle_,externalSecondarySubtitle_);std::swap(externalSubtitleTracks_[0],externalSubtitleTracks_[1]);std::swap(externalSubtitleIndex_[0],externalSubtitleIndex_[1]);selectSubtitle(0,secondarySubtitle_);selectSubtitle(1,primary);}})->setObjectName("playerSwapSubtitles");
     subtitles->addAction(tr("挂载字幕文件…"),this,[this]{const auto path=QFileDialog::getOpenFileName(this,tr("挂载字幕"),{},"Subtitles (*.ass *.ssa *.srt *.sup *.mks)");if(!path.isEmpty())attachSubtitle(path);})->setObjectName("playerAttachSubtitle");
     auto *detachSubtitles=subtitles->addAction(tr("卸载挂载字幕，恢复内置选择"),this,[this]{externalSubtitle_.clear();externalSecondarySubtitle_.clear();externalSubtitleTracks_[0]={};externalSubtitleTracks_[1]={};externalSubtitleIndex_[0]=externalSubtitleIndex_[1]=-1;externalChapters_={};media_=QJsonDocument::fromJson(clock_->mediaInfo().toUtf8()).object();applyBlurayMetadata();timeline_->setProperty("chapters",media_.value("chapters").toArray());audioSubtitle_->hide();selectSubtitle(0,-1);selectSubtitle(1,-1);});detachSubtitles->setObjectName("playerDetachSubtitles");detachSubtitles->setEnabled(!externalSubtitle_.isEmpty() || !externalSecondarySubtitle_.isEmpty());
-    subtitles->addAction(tr("字幕样式设置…(SRT)"),this,&PlayerWindow::showSubtitleStyle)->setObjectName("playerSubtitleStyle");
+    auto *srtStyle=subtitles->addAction(tr("当前视频的 SRT 字幕样式…"),this,[this]{showSubtitleStyle(false);});
+    srtStyle->setObjectName("playerSubtitleStyle");
+    srtStyle->setEnabled(!source_.isEmpty() && !imageMode_ && !audioMode_);
     subtitles->setEnabled(!imageMode_);
     if(!media_.value("chapters").toArray().isEmpty()){auto *chapters=PlayerMenu::add(menu,tr("章节"));for(const auto &value:media_.value("chapters").toArray()){const auto chapter=value.toObject();const auto at=qint64(chapter.value("start100ns").toDouble());chapters->addAction(chapter.value("title").toString()+QString(" · %1 s").arg(at/10000000.,0,'f',3),this,[this,at]{seekTime(at);});}}
     auto *capture=PlayerMenu::add(menu,tr("图像截取"));
@@ -379,22 +395,52 @@ QMenu *PlayerWindow::buildPlayerMenu(bool catalog) {
     }
     menu->addSeparator();menu->addAction(isFullScreen()?tr("退出全屏 · Enter / Esc"):tr("全屏 · Enter"),this,&PlayerWindow::toggleFullscreen);menu->addAction(tr("设置…"),this,&PlayerWindow::showSettings);return menu;
 }
-void PlayerWindow::showSubtitleStyle() {
-    QDialog dialog(this);dialog.setObjectName("playerSubtitleStyle");dialog.setWindowTitle(tr("字幕样式 · 仅 SRT"));dialog.resize(720,550);auto *outer=new QVBoxLayout(&dialog);outer->addWidget(new QLabel(tr("SRT 使用以下样式；ASS/SSA 保留原始高级样式与特效，SUP 保留位图。"),&dialog));auto *body=new QHBoxLayout;outer->addLayout(body);
+void PlayerWindow::showSubtitleStyle(bool global) {
+    const auto source=global?QString():source_;
+    if(!global && source.isEmpty())return;
+    const auto style=subtitleStyle(*settings_,source);
+    const auto key=global?QString():videoSubtitleStyleKey(source);
+    QDialog dialog(this);dialog.setObjectName("playerSubtitleStyle");dialog.setWindowTitle(global?tr("全局 SRT 字幕样式"):tr("当前视频的 SRT 字幕样式"));dialog.resize(720,550);auto *outer=new QVBoxLayout(&dialog);outer->addWidget(new QLabel(tr("SRT 使用以下样式；ASS/SSA 保留原始高级样式与特效，SUP 保留位图。"),&dialog));auto *body=new QHBoxLayout;outer->addLayout(body);
     auto *fontGroup=new QGroupBox(tr("字体"),&dialog);auto *fontForm=new QFormLayout(fontGroup);body->addWidget(fontGroup);
-    auto *font=new QFontComboBox(&dialog);font->setCurrentFont(QFont(settings_->value("subtitle/style/font","Comic Sans MS").toString()));fontForm->addRow(tr("默认字体"),font);
+    auto *font=new QFontComboBox(&dialog);font->setCurrentFont(QFont(style.value("font","Comic Sans MS").toString()));fontForm->addRow(tr("默认字体"),font);
     QHash<QString,QSpinBox *> numbers;
-    const auto number=[&](QFormLayout *form,const QString &key,const QString &label,int value,int min,int max){auto *box=new QSpinBox(&dialog);box->setRange(min,max);box->setValue(settings_->value("subtitle/style/"+key,value).toInt());form->addRow(label,box);numbers.insert(key,box);return box;};
+    const auto number=[&](QFormLayout *form,const QString &key,const QString &label,int value,int min,int max){auto *box=new QSpinBox(&dialog);box->setObjectName("playerSrtStyle-"+key);box->setRange(min,max);box->setValue(style.value(key,value).toInt());form->addRow(label,box);numbers.insert(key,box);return box;};
     number(fontForm,"size",tr("字号(1080p 基准)"),36,8,200);number(fontForm,"spacing",tr("字间距"),0,-20,100);number(fontForm,"scaleX",tr("平面宽度 %"),100,10,300);number(fontForm,"scaleY",tr("平面高度 %"),100,10,300);
-    auto *bold=new QCheckBox(tr("粗体"),&dialog);bold->setChecked(settings_->value("subtitle/style/bold",false).toBool());fontForm->addRow(bold);auto *italic=new QCheckBox(tr("斜体"),&dialog);italic->setChecked(settings_->value("subtitle/style/italic",false).toBool());fontForm->addRow(italic);
-    auto *position=new QGroupBox(tr("位置与比例"),&dialog);auto *positionForm=new QFormLayout(position);body->addWidget(position);auto *alignment=new QComboBox(&dialog);alignment->addItem(tr("底部居中"),2);alignment->addItem(tr("底部靠左"),1);alignment->addItem(tr("底部靠右"),3);alignment->setCurrentIndex(qMax(0,alignment->findData(settings_->value("subtitle/style/alignment",2).toInt())));positionForm->addRow(tr("段落对齐"),alignment);
+    auto *bold=new QCheckBox(tr("粗体"),&dialog);bold->setChecked(style.value("bold",false).toBool());fontForm->addRow(bold);auto *italic=new QCheckBox(tr("斜体"),&dialog);italic->setChecked(style.value("italic",false).toBool());fontForm->addRow(italic);
+    auto *position=new QGroupBox(tr("位置与比例"),&dialog);auto *positionForm=new QFormLayout(position);body->addWidget(position);auto *alignment=new QComboBox(&dialog);alignment->addItem(tr("底部居中"),2);alignment->addItem(tr("底部靠左"),1);alignment->addItem(tr("底部靠右"),3);alignment->setCurrentIndex(qMax(0,alignment->findData(style.value("alignment",2).toInt())));positionForm->addRow(tr("段落对齐"),alignment);
     number(positionForm,"left",tr("左侧间距"),40,0,500);number(positionForm,"right",tr("右侧间距"),40,0,500);number(positionForm,"margin",tr("底部 / 次字幕顶部间距"),48,0,500);
     auto *colors=new QGroupBox(tr("颜色、透明度、边框与阴影"),&dialog);auto *colorForm=new QFormLayout(colors);outer->addWidget(colors);QHash<QString,QPushButton *> choices;
     const QStringList keys{"color","outlineColor","shadowColor"};const QStringList names{tr("默认"),tr("边框"),tr("阴影")};
-    for(int n=0;n<3;++n){auto *row=new QWidget(&dialog);auto *line=new QHBoxLayout(row);line->setContentsMargins(0,0,0,0);auto *pick=new QPushButton(&dialog);pick->setProperty("color",settings_->value("subtitle/style/"+keys[n],n?"#000000":"#ffffff"));pick->setText(pick->property("color").toString());line->addWidget(pick);choices.insert(keys[n],pick);auto *opacity=new QSpinBox(&dialog);opacity->setRange(0,100);opacity->setSuffix(" % 不透明");opacity->setValue(settings_->value("subtitle/style/"+keys[n]+"Opacity",100).toInt());line->addWidget(opacity);numbers.insert(keys[n]+"Opacity",opacity);colorForm->addRow(names[n],row);connect(pick,&QPushButton::clicked,&dialog,[pick,&dialog]{const auto color=QColorDialog::getColor(QColor(pick->property("color").toString()),&dialog);if(color.isValid()){pick->setProperty("color",color.name());pick->setText(color.name());}});}
-    number(colorForm,"outline",tr("边框尺寸"),2,0,12);number(colorForm,"shadow",tr("阴影深度"),2,0,12);auto *box=new QCheckBox(tr("不透明背景框"),&dialog);box->setChecked(settings_->value("subtitle/style/box",false).toBool());colorForm->addRow(box);
+    for(int n=0;n<3;++n){auto *row=new QWidget(&dialog);auto *line=new QHBoxLayout(row);line->setContentsMargins(0,0,0,0);auto *pick=new QPushButton(&dialog);pick->setProperty("color",style.value(keys[n],n?"#000000":"#ffffff"));pick->setText(pick->property("color").toString());line->addWidget(pick);choices.insert(keys[n],pick);auto *opacity=new QSpinBox(&dialog);opacity->setRange(0,100);opacity->setSuffix(" % 不透明");opacity->setValue(style.value(keys[n]+"Opacity",100).toInt());line->addWidget(opacity);numbers.insert(keys[n]+"Opacity",opacity);colorForm->addRow(names[n],row);connect(pick,&QPushButton::clicked,&dialog,[pick,&dialog]{const auto color=QColorDialog::getColor(QColor(pick->property("color").toString()),&dialog);if(color.isValid()){pick->setProperty("color",color.name());pick->setText(color.name());}});}
+    number(colorForm,"outline",tr("边框尺寸"),2,0,12);number(colorForm,"shadow",tr("阴影深度"),2,0,12);auto *box=new QCheckBox(tr("不透明背景框"),&dialog);box->setChecked(style.value("box",false).toBool());colorForm->addRow(box);
     auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dialog);outer->addWidget(buttons);connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
-    if(dialog.exec()==QDialog::Accepted){settings_->setValue("subtitle/style/font",font->currentFont().family());settings_->setValue("subtitle/style/bold",bold->isChecked());settings_->setValue("subtitle/style/italic",italic->isChecked());settings_->setValue("subtitle/style/alignment",alignment->currentData());settings_->setValue("subtitle/style/box",box->isChecked());for(auto it=numbers.begin();it!=numbers.end();++it)settings_->setValue("subtitle/style/"+it.key(),it.value()->value());for(auto it=choices.begin();it!=choices.end();++it)settings_->setValue("subtitle/style/"+it.key(),it.value()->property("color"));selectSubtitle(0,primarySubtitle_);selectSubtitle(1,secondarySubtitle_);settings_->sync();}
+    bool reset=false;
+    if(!global && settings_->contains(key)) {
+        auto *inherit=buttons->addButton(tr("恢复全局默认"),QDialogButtonBox::ResetRole);
+        connect(inherit,&QPushButton::clicked,&dialog,[&]{reset=true;dialog.accept();});
+    }
+    const auto editedStyle=[&]{
+        QVariantMap values{{"font",font->currentFont().family()},{"bold",bold->isChecked()},
+            {"italic",italic->isChecked()},{"alignment",alignment->currentData()},{"box",box->isChecked()}};
+        for(auto it=numbers.cbegin();it!=numbers.cend();++it)values.insert(it.key(),it.value()->value());
+        for(auto it=choices.cbegin();it!=choices.cend();++it)values.insert(it.key(),it.value()->property("color"));
+        return values;
+    };
+    const auto initial=editedStyle();
+    if(dialog.exec()!=QDialog::Accepted)return;
+    const auto values=editedStyle();
+    if(reset)settings_->remove(key);
+    else if(global) {
+        for(auto it=values.cbegin();it!=values.cend();++it)settings_->setValue("subtitle/style/"+it.key(),it.value());
+    } else {
+        if(values==initial)return;
+        settings_->setValue(key,values);
+    }
+    settings_->sync();
+    if(global || source==source_) {
+        selectSubtitle(0,primarySubtitle_);
+        selectSubtitle(1,secondarySubtitle_);
+    }
 }
 void PlayerWindow::saveScreenshot(const QString &path,const QImage &image,const QJsonObject &metadata){
     auto *watcher=new QFutureWatcher<QString>(this);connect(watcher,&QFutureWatcher<QString>::finished,this,[this,watcher,path,image,copy=metadata.value("copyToClipboard").toBool()]{const auto error=watcher->result();if(error.isEmpty() && copy) QApplication::clipboard()->setImage(image);watcher->deleteLater();screenshotPending_=false;setError(error.isEmpty()?tr("已保存 %1 截图：%2").arg(QFileInfo(path).suffix().toUpper(),path):tr("截图失败：%1").arg(error));});

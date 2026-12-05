@@ -140,22 +140,25 @@ bool ThreeFpPlayer::play()
     if (!handle_)
         return false;
     const auto state = snapshot().state;
-    if (state == ThreeFpState::Playing)
-        return true;
-    if (state != ThreeFpState::Ready && state != ThreeFpState::Paused && state != ThreeFpState::Ended)
+    if (!isTransportReady(state))
         return false;
     if(audioOutputPending_ && api_.hasAudioOutputControls()) {
         if(!check(api_.setAudioExclusiveMode(handle_,audioExclusive_),QStringLiteral("音频独占模式")))return false;
         audioOutputPending_=false;
     }
-    return check(api_.play(handle_), QStringLiteral("播放"));
+    // The snapshot can precede an already queued pause. Forward Play even
+    // when it still reports Playing so the worker can order both requests.
+    const auto result = api_.play(handle_);
+    if (result == ThreeFpResult::InvalidState && state == ThreeFpState::Playing)
+        return true;
+    return check(result, QStringLiteral("播放"));
 }
 
 bool ThreeFpPlayer::pause()
 {
     if (!handle_)
         return false;
-    if (snapshot().state != ThreeFpState::Playing)
+    if (!isTransportReady(snapshot().state))
         return true;
     const auto result = api_.pause(handle_);
     if (result == ThreeFpResult::InvalidState && snapshot().state != ThreeFpState::Playing)

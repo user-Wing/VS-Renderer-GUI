@@ -51,7 +51,7 @@ bool MainWindow::applyProjectSnapshot(const QJsonObject &root, bool reloadSource
         if(e.contains("presetScript")){const auto bytes=e.value("presetScript").toString().toUtf8();const auto folder=QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)).filePath("VSRenderer/project-scripts");QDir().mkpath(folder);const auto filePath=QDir(folder).filePath(QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex())+".vpy");QSaveFile file(filePath);if(!file.open(QIODevice::WriteOnly)||file.write(bytes)!=bytes.size()||!file.commit()){setStatus(QStringLiteral("项目内嵌VPY恢复失败；当前项目保持不变。"),true);return false;}r.preset=filePath;}
         r.visible=e.value("visible").toBool(true);prepared.append(r);
     }
-    projectApplying_=true;additionalRoutes_.clear();while(routes_.size()>1){compareView_->removeProcessedPane(routes_.size()-1);routes_.removeLast();}routes_=prepared;for(int i=1;i<routes_.size();++i)createAdditionalRoute();
+    projectApplying_=true;removeDifferenceRoutes();additionalRoutes_.clear();while(routes_.size()>1){compareView_->removeProcessedPane(routes_.size()-1);routes_.removeLast();}routes_=prepared;for(int i=1;i<routes_.size();++i)createAdditionalRoute();
     routeIndex_=qBound(0,root.value("editingRoute").toInt(),int(routes_.size())-1);activePreset_=routes_[routeIndex_].preset;replaceTimeGroups(routes_[routeIndex_].groups);refreshTimeGroups(qBound(0,root.value("editingTimeGroup").toInt(),int(timeGroups_.size())-1));
     for(int i=0;i<routes_.size();++i)compareView_->setRouteVisible(i,routes_[i].visible);updateRouteChoices();
     sourceFilter_->setCurrentIndex(qMax(0,sourceFilter_->findData(root.value("sourceFilter").toInt())));

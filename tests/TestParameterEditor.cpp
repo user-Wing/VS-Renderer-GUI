@@ -14,8 +14,10 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QLabel>
+#include <QPushButton>
 #include <QSignalSpy>
 #include <QSpinBox>
+#include <QTableWidget>
 #include "graph/HlslPreview.h"
 #include <QTest>
 #include <QAbstractItemView>
@@ -23,6 +25,77 @@ using namespace vsr;
 class TestParameterEditor final : public QObject {
     Q_OBJECT
 private slots:
+    void editsRegionsWithPairedCoordinatesAndSharedEnable()
+    {
+        FilterGraph graph;
+        const int row = graph.add("cas");
+        ParameterEditor editor;
+        editor.resize(244, 420);
+        editor.setInputSize(QSize(1920, 1080));
+        editor.setNode(FilterCatalog::find("cas"), graph.at(row));
+        connect(&editor, &ParameterEditor::parameterChanged, this, [&](const QString &key, const QVariant &value) {
+            QVERIFY(graph.setParameter(row, key, value));
+        });
+        editor.show();
+        auto *enabled = editor.findChild<QCheckBox *>("filterRegionsEnabled");
+        auto *shape = editor.findChild<QComboBox *>("filterRegionShape");
+        auto *add = editor.findChild<QPushButton *>("filterRegionAdd");
+        auto *remove = editor.findChild<QPushButton *>("filterRegionRemove");
+        auto *table = editor.findChild<QTableWidget *>("filterRegions");
+        QVERIFY(enabled && shape && add && remove && table);
+        QVERIFY(!enabled->isChecked());
+        QVERIFY(enabled->geometry().right() < shape->geometry().left());
+        QVERIFY(shape->geometry().right() < add->geometry().left());
+        QVERIFY(add->geometry().right() < remove->geometry().left());
+        shape->setCurrentIndex(1);
+        add->click();
+        QCOMPARE(table->rowCount(), 1);
+        QVERIFY(enabled->isChecked());
+        auto *triangle = table->cellWidget(0, 0);
+        auto *first = triangle->findChild<QLineEdit *>("filterRegionPoint_x1");
+        auto *last = triangle->findChild<QLineEdit *>("filterRegionPoint_x2");
+        auto *corner = triangle->findChild<QComboBox *>("filterRegionCorner");
+        QVERIFY(first && last && corner);
+        QCOMPARE(corner->count(), 5);
+        QCOMPARE(last->text(), "(1920,1080)");
+        first->setText("（20，30）");
+        QMetaObject::invokeMethod(first, "editingFinished");
+        QCOMPARE(first->text(), "(20,30)");
+        QCOMPARE(activeFilterRegions(graph.at(row)->parameters).first().toMap().value("y1").toInt(), 30);
+        corner->setCurrentIndex(4);
+        QCOMPARE(activeFilterRegions(graph.at(row)->parameters).first().toMap().value("corner").toInt(), 4);
+        shape->setCurrentIndex(2);
+        QVERIFY(editor.applyPreviewSelection(QRect(100, 150, 80, 40)));
+        QCOMPARE(table->rowCount(), 2);
+        auto *circle = table->cellWidget(1, 0);
+        QCOMPARE(circle->findChild<QLineEdit *>("filterRegionPoint_x1")->text(), "(140,170)");
+        const auto *radius = circle->findChild<QLineEdit *>("filterRegionRadius");
+        QCOMPARE(radius->text(), "20");
+        QTest::qWait(30);
+        QVERIFY2(radius->geometry().right() < circle->width(),
+                 qPrintable(QString("Radius %1–%2, row width %3").arg(radius->x()).arg(radius->geometry().right()).arg(circle->width())));
+        enabled->setChecked(false);
+        QVERIFY(activeFilterRegions(graph.at(row)->parameters).isEmpty());
+        QCOMPARE(graph.at(row)->parameters.value("regions").toList().size(), 2);
+        table->selectRow(0);
+        remove->click();
+        QCOMPARE(graph.at(row)->parameters.value("regions").toList().first().toMap().value("shape").toInt(), 2);
+        QVERIFY(table->geometry().right() < editor.width());
+    }
+
+    void regionalShaderShowsScaleWithoutDimensions()
+    {
+        FilterGraph graph;
+        const int index = graph.add("anime4k_region");
+        ParameterEditor editor;
+        editor.setNode(FilterCatalog::find("anime4k_region"), graph.at(index));
+        QVERIFY(editor.findChild<QComboBox *>("parameter_scale"));
+        QVERIFY(editor.findChild<QCheckBox *>("filterRegionsEnabled"));
+        QVERIFY(!editor.findChild<QSpinBox *>("parameter_width"));
+        QVERIFY(!editor.findChild<QSpinBox *>("parameter_height"));
+        QVERIFY(!editor.findChild<QComboBox *>("parameter_output_mode"));
+    }
+
     void cubeManualProfileShowsOnlyWhenEnabled()
     {
         FilterGraph graph;

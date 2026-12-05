@@ -83,6 +83,60 @@ private slots:
             double maximum=0,sum=0;for(int i=0;i<outputs[0].size();++i){const double error=std::abs(outputs[0][i]-outputs[1][i]);maximum=std::max(maximum,error);sum+=error;}const double mean=sum/outputs[0].size();qInfo()<<"Mode A enhancement difference"<<size<<"max"<<maximum<<"mean"<<mean;QVERIFY(mean<0.05);
         }
     }
+    void nativeRegionalShaderDownsamplesAndPreservesOutside()
+    {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("sample.hlsl");
+        QVERIFY(writeFile(path, "float4 main(float4 p:SV_Position):SV_Target { return float4(float((uint(p.x) % 4)) * .25, 1, 0, 1); }"));
+        const QVariantList areas{
+            QVariantMap{{"shape", 0}, {"x1", 1}, {"y1", 1}, {"x2", 4}, {"y2", 4}},
+            QVariantMap{{"shape", 1}, {"x1", 6}, {"y1", 1}, {"x2", 10}, {"y2", 5}, {"corner", 2}},
+            QVariantMap{{"shape", 2}, {"x1", 11}, {"y1", 8}, {"radius", 2}}};
+        const auto result = ShaderPackage::maskRegions(ShaderPackage::prepare(path, dir.path()), areas, dir.path());
+        QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+        Microsoft::WRL::ComPtr<ID3D11Device> device;
+        Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+        QVERIFY(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0,
+            D3D11_SDK_VERSION, &device, nullptr, &context)));
+        shader::Pipeline pipeline;
+        QVERIFY(pipeline.load(result.packagePath.toUtf8().constData(), 32, 24, device.Get()));
+        auto *target = pipeline.input(device.Get(), 16, 12);
+        QVERIFY(target);
+        const float original[]{0, 0, .5, 1};
+        context->ClearRenderTargetView(target, original);
+        QVERIFY2(pipeline.process(context.Get(), 32, 24), pipeline.error().c_str());
+        QCOMPARE(pipeline.width(), 16u);
+        QCOMPARE(pipeline.height(), 12u);
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = 16;
+        desc.Height = 12;
+        desc.MipLevels = desc.ArraySize = 1;
+        desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        desc.SampleDesc.Count = 1;
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> readback;
+        Microsoft::WRL::ComPtr<ID3D11Resource> resource;
+        pipeline.output()->GetResource(&resource);
+        QVERIFY(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &readback)));
+        context->CopyResource(readback.Get(), resource.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        QVERIFY(SUCCEEDED(context->Map(readback.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+        const auto channel = [&](int x, int y, int component) {
+            const auto *row = reinterpret_cast<const qfloat16 *>(static_cast<const char *>(mapped.pData) + y * mapped.RowPitch);
+            return float(row[x * 4 + component]);
+        };
+        QCOMPARE(channel(0, 0, 2), .5f);
+        QCOMPARE(channel(2, 2, 1), 1.f);
+        QCOMPARE(channel(2, 2, 0), .125f);
+        QCOMPARE(channel(3, 2, 0), .625f);
+        QCOMPARE(channel(6, 4, 1), 1.f);
+        QCOMPARE(channel(9, 1, 2), .5f);
+        QCOMPARE(channel(11, 8, 1), 1.f);
+        QCOMPARE(channel(13, 10, 2), .5f);
+        context->Unmap(readback.Get(), 0);
+    }
+
     void enhancementUsesProcessedImage(){
         QTemporaryDir dir;const auto path=dir.filePath("constant.hlsl");QVERIFY(writeFile(path,"float4 main(float2 uv:TEXCOORD0):SV_Target{return float4(uv.x,uv.y,(uv.x+uv.y)*0.5,1);}"));
         const auto result=ShaderPackage::enhance(ShaderPackage::prepare(path,dir.path()),{{{"mode","sharpen_edges"},{"strength",0.3},{"threshold",2}},{{"mode","enhance_detail"},{"strength",0.3}}},dir.path());QVERIFY2(result.error.isEmpty(),qPrintable(result.error));

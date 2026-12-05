@@ -7,6 +7,16 @@
 
 namespace vsr {
 
+QVariantList activeFilterRegions(const QVariantMap &parameters)
+{
+    QVariantList active;
+    if (!parameters.value("regionsEnabled", true).toBool()) return active;
+    for (const auto &entry : parameters.value("regions").toList()) {
+        if (entry.toMap().value("enabled", true).toBool()) active.append(entry);
+    }
+    return active;
+}
+
 const QList<FilterNode> &FilterGraph::nodes() const
 {
     return nodes_;
@@ -58,10 +68,35 @@ bool FilterGraph::setParameter(int index, const QString &parameterId, const QVar
     const auto *definition = node ? FilterCatalog::find(node->definitionId) : nullptr;
     if (!node || !definition)
         return false;
+    if (parameterId == "regionsEnabled" && FilterCatalog::supportsRegions(node->definitionId)) {
+        if (value.metaType().id() != QMetaType::Bool) return false;
+        node->parameters.insert(parameterId, value);
+        return true;
+    }
+    if (parameterId == "regions" && FilterCatalog::supportsRegions(node->definitionId)) {
+        QVariantList regions;
+        for (const auto &item : value.toList()) {
+            const auto input = item.toMap();
+            QVariantMap region{{"enabled", input.value("enabled", true).toBool()}};
+            for (const auto *key : {"shape", "x1", "y1", "x2", "y2", "radius", "corner"})
+                region.insert(key, qBound(0, input.value(key).toInt(), 1000000));
+            if (region.value("shape").toInt() > 2 || region.value("corner").toInt() > 4) return false;
+            regions.append(region);
+        }
+        node->parameters.insert(parameterId, regions);
+        return true;
+    }
+    if (parameterId == "cropBox" && node->definitionId == "crop") {
+        const auto box = value.toList();
+        if (!box.isEmpty() && (box.size() != 4 || box[0].toInt() >= box[2].toInt() || box[1].toInt() >= box[3].toInt()))
+            return false;
+        node->parameters.insert(parameterId, box);
+        return true;
+    }
     for (const auto &parameter : definition->parameters) {
         if (parameter.id == parameterId) {
             QVariant checked=value;
-            if(parameter.type==ParameterType::Choice){checked=value.toString();if(node->definitionId=="anime4k" && parameterId=="category" && checked.toString()=="自定义 GLSL/HLSL")checked=QStringLiteral("自定义 GLSL");if(!parameter.choices.contains(checked.toString()))return false;}
+            if(parameter.type==ParameterType::Choice){checked=value.toString();if(FilterCatalog::isShader(node->definitionId) && parameterId=="category" && checked.toString()=="自定义 GLSL/HLSL")checked=QStringLiteral("自定义 GLSL");if(!parameter.choices.contains(checked.toString()))return false;}
             else if(parameter.type==ParameterType::Integer || parameter.type==ParameterType::Real){bool ok=false;const double number=value.toDouble(&ok);if(!ok || !std::isfinite(number) || number<parameter.minimum || number>parameter.maximum || (parameter.type==ParameterType::Integer && std::trunc(number)!=number))return false;checked=parameter.type==ParameterType::Integer?QVariant(int(number)):QVariant(number);}
             else if(parameter.type==ParameterType::Boolean){if(value.metaType().id()!=QMetaType::Bool)return false;}
             else if(parameter.type==ParameterType::File){if(value.metaType().id()!=QMetaType::QString || value.toString().contains(QChar(0)))return false;}
