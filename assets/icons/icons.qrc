@@ -1,1 +1,9 @@
-<RCC><qresource prefix="/icons"><file>renderer.ico</file><file>player.ico</file></qresource></RCC>
+<RCC>
+ <qresource prefix="/icons">
+  <file>renderer.ico</file>
+  <file>player.ico</file>
+  <file>renderer-pan.svg</file>
+  <file>renderer-box.svg</file>
+  <file>renderer-circle.svg</file>
+ </qresource>
+</RCC>

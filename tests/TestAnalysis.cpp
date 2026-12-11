@@ -17,6 +17,7 @@
 #include "ui/MultiCompareView.h"
 #include "ui/PreviewPane.h"
 #include "app/MainWindow.h"
+#include "ui_RendererPage.h"
 #include "app/RenderRoute.h"
 #include "app/Style.h"
 #include "backend/VapourSynthFrameServer.h"
@@ -791,6 +792,43 @@ private slots:
             if (!widths.isEmpty()) QCOMPARE(currentWidths, widths);
             widths = currentWidths;
         }
+    }
+
+    void designerFormMatchesPlaybackControls()
+    {
+        MainWindow window;
+        window.resize(1560, 820);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        const auto *page = window.pages_->widget(0);
+        QWidget preview;
+        Ui::RendererPage form;
+        form.setupUi(&preview);
+        preview.resize(page->size());
+        preview.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&preview));
+
+        for (const auto *name : {"rendererBrowse", "rendererFolderImport", "rendererPreviousKeyframe",
+                                "rendererPreviousFrame", "rendererPlay", "rendererNextFrame",
+                                "rendererNextKeyframe", "rendererDecoder", "rendererCompareMode"}) {
+            const auto *runtime = page->findChild<QWidget *>(name);
+            const auto *design = preview.findChild<QWidget *>(name);
+            QVERIFY2(runtime && design, name);
+            QCOMPARE(design->size(), runtime->size());
+        }
+        // The scaling selector can shrink when the workspace splitter leaves it less room.
+        const auto *scale = page->findChild<QComboBox *>("rendererScaling");
+        QVERIFY(scale);
+        QCOMPARE(form.rendererScaling->minimumSize(), scale->minimumSize());
+        QCOMPARE(form.rendererScaling->maximumSize(), scale->maximumSize());
+        QCOMPARE(form.rendererScaling->currentText(), scale->currentText());
+        QVERIFY(!form.rendererPanTool->icon().isNull());
+        QVERIFY(!form.rendererSelectionTool->icon().isNull());
+        const auto center = [](QWidget *control, QWidget *host) {
+            return control->mapTo(host, QPoint(control->width() / 2, 0)).x();
+        };
+        const int offset = center(form.rendererPlay, form.rendererWorkspace) - form.rendererWorkspace->width() / 2;
+        QVERIFY(qAbs(offset) <= 1);
     }
 
     void removingHiddenRoutesKeepsDifferenceFrames()

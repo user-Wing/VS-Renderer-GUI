@@ -159,6 +159,7 @@ void MainWindow::setupTimeGroups(const Ui::RendererPage &form)
     });
     // Parameter editor is constructed by the adjacent column afterwards.
     const QSignalBlocker block(timeGroupList_);
+    timeGroupList_->clear();
     showTimeGroup(new QListWidgetItem(timeGroupList_), {QStringLiteral("全片"), 0, {}});
     timeGroupList_->setCurrentRow(0);
     groupStart_->setRange(0, 0);

@@ -15,6 +15,7 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QLockFile>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QTimer>
 
@@ -74,7 +75,16 @@ int main(int argc, char *argv[])
     parser.addOption({"source","Open a local video in a new workspace.","path"});
     parser.addOption({"loop-in","A boundary in 100 ns units.","ticks"});
     parser.addOption({"loop-out","Exclusive B boundary in 100 ns units.","ticks"});
+    parser.addOption({"designer-style", "Write the active Renderer stylesheet for Qt Designer.", "path"});
     parser.process(app);
+    if (parser.isSet("designer-style")) {
+        QSaveFile file(parser.value("designer-style"));
+        if (!file.open(QIODevice::WriteOnly)) return 1;
+        const auto contents = (app.styleSheet() +
+            QStringLiteral("\nQWidget#RendererPage, QWidget#RendererPage * { font: %1px \"%2\"; }\n")
+                .arg(font.pixelSize()).arg(font.family())).toUtf8();
+        return file.write(contents) == contents.size() && file.commit() ? 0 : 1;
+    }
     qint64 a=-1,b=-1;
     if(parser.isSet("loop-in") || parser.isSet("loop-out")){
         bool validA=false,validB=false;a=parser.value("loop-in").toLongLong(&validA);b=parser.value("loop-out").toLongLong(&validB);

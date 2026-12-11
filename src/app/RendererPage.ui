@@ -2,6 +2,9 @@
 <ui version="4.0">
  <class>RendererPage</class>
  <widget class="QWidget" name="RendererPage">
+  <property name="windowTitle">
+   <string>VS Renderer · 实时渲染工作台</string>
+  </property>
   <property name="geometry">
    <rect>
     <x>0</x>
@@ -87,7 +90,13 @@
             </widget>
            </item>
            <item>
-            <widget class="QComboBox" name="rendererCatalogCategory"/>
+            <widget class="QComboBox" name="rendererCatalogCategory">
+             <item>
+              <property name="text">
+               <string>全部</string>
+              </property>
+             </item>
+            </widget>
            </item>
            <item>
             <widget class="QListWidget" name="rendererCatalog">
@@ -96,6 +105,49 @@
                <width>0</width>
                <height>190</height>
               </size>
+             </property>
+             <item>
+              <property name="text">
+               <string>Cube 3D LUT 调色</string>
+              </property>
+             </item>
+             <item>
+              <property name="text">
+               <string>截取 Trim</string>
+              </property>
+             </item>
+             <item>
+              <property name="text">
+               <string>裁切 Crop</string>
+              </property>
+             </item>
+             <item>
+              <property name="text">
+               <string>转置 Transpose</string>
+              </property>
+             </item>
+             <item>
+              <property name="text">
+               <string>指定帧率 AssumeFPS</string>
+              </property>
+             </item>
+             <item>
+              <property name="text">
+               <string>位深转换 Depth</string>
+              </property>
+             </item>
+             <item>
+              <property name="text">
+               <string>尺寸缩放 Resize</string>
+              </property>
+             </item>
+             <item>
+              <property name="text">
+               <string>NCNN 单帧超分</string>
+              </property>
+             </item>
+             <property name="currentRow">
+              <number>0</number>
              </property>
             </widget>
            </item>
@@ -119,6 +171,14 @@
             </widget>
            </item>
           </layout>
+          <property name="geometry">
+           <rect>
+            <x>0</x>
+            <y>0</y>
+            <width>280</width>
+            <height>400</height>
+           </rect>
+          </property>
          </widget>
          <widget class="QWidget" name="rendererTimeGroups">
           <layout class="QVBoxLayout" name="timeGroupsLayout" stretch="0,1,0,0">
@@ -145,7 +205,16 @@
             </widget>
            </item>
            <item>
-            <widget class="QListWidget" name="rendererTimeGroupList"/>
+            <widget class="QListWidget" name="rendererTimeGroupList">
+             <item>
+              <property name="text">
+               <string>全片 · 0 秒</string>
+              </property>
+             </item>
+             <property name="currentRow">
+              <number>0</number>
+             </property>
+            </widget>
            </item>
            <item>
             <layout class="QHBoxLayout" name="groupBounds" stretch="1,1">
@@ -264,6 +333,14 @@
             </layout>
            </item>
           </layout>
+          <property name="geometry">
+           <rect>
+            <x>0</x>
+            <y>0</y>
+            <width>280</width>
+            <height>400</height>
+           </rect>
+          </property>
          </widget>
         </widget>
        </item>
@@ -288,7 +365,13 @@
           <number>4</number>
          </property>
          <item row="0" column="0" colspan="4">
-          <widget class="QComboBox" name="rendererRouteChoice"/>
+          <widget class="QComboBox" name="rendererRouteChoice">
+           <item>
+            <property name="text">
+             <string>路 1 · 显示</string>
+            </property>
+           </item>
+          </widget>
          </item>
          <item row="1" column="0">
           <widget class="QPushButton" name="rendererAddRoute">
@@ -321,6 +404,20 @@
         </layout>
        </item>
       </layout>
+      <property name="geometry">
+       <rect>
+        <x>0</x>
+        <y>0</y>
+        <width>280</width>
+        <height>820</height>
+       </rect>
+      </property>
+      <property name="maximumSize">
+       <size>
+        <width>360</width>
+        <height>16777215</height>
+       </size>
+      </property>
      </widget>
      <widget class="QSplitter" name="rendererRightColumn">
       <property name="orientation">
@@ -409,11 +506,32 @@
               </property>
              </widget>
             </item>
+            <item>
+             <spacer name="parameterPreviewSpace">
+              <property name="orientation">
+               <enum>Qt::Orientation::Vertical</enum>
+              </property>
+              <property name="sizeHint" stdset="0">
+               <size>
+                <width>0</width>
+                <height>192</height>
+               </size>
+              </property>
+             </spacer>
+            </item>
            </layout>
           </widget>
          </widget>
         </item>
        </layout>
+       <property name="geometry">
+        <rect>
+         <x>0</x>
+         <y>0</y>
+         <width>320</width>
+         <height>400</height>
+        </rect>
+       </property>
       </widget>
       <widget class="QWidget" name="rendererPipelinePanel">
        <layout class="QVBoxLayout" name="chainLayout" stretch="0,1,0">
@@ -526,7 +644,23 @@
          </layout>
         </item>
        </layout>
+       <property name="geometry">
+        <rect>
+         <x>0</x>
+         <y>0</y>
+         <width>320</width>
+         <height>400</height>
+        </rect>
+       </property>
       </widget>
+      <property name="geometry">
+       <rect>
+        <x>0</x>
+        <y>0</y>
+        <width>320</width>
+        <height>820</height>
+       </rect>
+      </property>
      </widget>
      <widget class="QWidget" name="rendererWorkspace">
       <layout class="QVBoxLayout" name="workspaceLayout" stretch="0,1,0,0">
@@ -623,6 +757,9 @@
             <property name="checked">
              <bool>false</bool>
             </property>
+            <property name="vrrToggle" stdset="0">
+             <bool>true</bool>
+            </property>
            </widget>
           </item>
           <item>
@@ -632,6 +769,9 @@
             </property>
             <property name="checked">
              <bool>false</bool>
+            </property>
+            <property name="vrrToggle" stdset="0">
+             <bool>true</bool>
             </property>
            </widget>
           </item>
@@ -672,50 +812,218 @@
               <number>0</number>
              </property>
              <property name="spacing">
-              <number>1</number>
+              <number>0</number>
              </property>
              <item>
-              <widget class="QLabel" name="sourceMockup">
-               <property name="text">
-                <string>源视频</string>
-               </property>
-               <property name="alignment">
-                <enum>Qt::AlignmentFlag::AlignCenter</enum>
-               </property>
-               <property name="minimumSize">
-                <size>
-                 <width>0</width>
-                 <height>150</height>
-                </size>
-               </property>
-               <property name="styleSheet">
-                <string>background:#101010;color:#9a9a9a;</string>
-               </property>
+              <widget class="QWidget" name="sourceMockup">
+               <layout name="sourceMockupLayout" class="QVBoxLayout" stretch="0,1">
+                <property name="leftMargin">
+                 <number>0</number>
+                </property>
+                <property name="topMargin">
+                 <number>0</number>
+                </property>
+                <property name="rightMargin">
+                 <number>0</number>
+                </property>
+                <property name="bottomMargin">
+                 <number>0</number>
+                </property>
+                <property name="spacing">
+                 <number>0</number>
+                </property>
+                <item>
+                 <widget class="QWidget" name="sourceMockupHeader">
+                  <property name="minimumSize">
+                   <size>
+                    <width>0</width>
+                    <height>32</height>
+                   </size>
+                  </property>
+                  <property name="maximumSize">
+                   <size>
+                    <width>16777215</width>
+                    <height>32</height>
+                   </size>
+                  </property>
+                  <property name="styleSheet">
+                   <string>background:#1e1e1e;color:#f5f5f5;border-bottom:1px solid #333;</string>
+                  </property>
+                  <layout name="sourceMockupTitleRow" class="QHBoxLayout" stretch="1,0,0">
+                   <property name="leftMargin">
+                    <number>8</number>
+                   </property>
+                   <property name="topMargin">
+                    <number>0</number>
+                   </property>
+                   <property name="rightMargin">
+                    <number>8</number>
+                   </property>
+                   <property name="bottomMargin">
+                    <number>0</number>
+                   </property>
+                   <property name="spacing">
+                    <number>6</number>
+                   </property>
+                   <item>
+                    <widget class="QLabel" name="sourceMockupTitle">
+                     <property name="text">
+                      <string>源视频</string>
+                     </property>
+                     <property name="styleSheet">
+                      <string>font-weight:600;background:transparent;</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QLabel" name="sourceMockupStatus">
+                     <property name="text">
+                      <string>Fit</string>
+                     </property>
+                     <property name="styleSheet">
+                      <string>color:#c8c8c8;background:transparent;</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QLabel" name="sourceMockupZoom">
+                     <property name="text">
+                      <string>100%</string>
+                     </property>
+                     <property name="styleSheet">
+                      <string>color:#8fbceb;background:transparent;</string>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QLabel" name="sourceMockupStage">
+                  <property name="text">
+                   <string>等待视频</string>
+                  </property>
+                  <property name="styleSheet">
+                   <string>background:#101010;color:#9a9a9a;</string>
+                  </property>
+                  <property name="alignment">
+                   <enum>Qt::AlignmentFlag::AlignCenter</enum>
+                  </property>
+                 </widget>
+                </item>
+               </layout>
               </widget>
              </item>
              <item>
-              <widget class="QLabel" name="processedMockup">
-               <property name="text">
-                <string>处理后</string>
-               </property>
-               <property name="alignment">
-                <enum>Qt::AlignmentFlag::AlignCenter</enum>
-               </property>
-               <property name="minimumSize">
-                <size>
-                 <width>0</width>
-                 <height>150</height>
-                </size>
-               </property>
-               <property name="styleSheet">
-                <string>background:#101010;color:#9a9a9a;</string>
-               </property>
+              <widget class="QWidget" name="processedMockup">
+               <layout name="processedMockupLayout" class="QVBoxLayout" stretch="0,1">
+                <property name="leftMargin">
+                 <number>0</number>
+                </property>
+                <property name="topMargin">
+                 <number>0</number>
+                </property>
+                <property name="rightMargin">
+                 <number>0</number>
+                </property>
+                <property name="bottomMargin">
+                 <number>0</number>
+                </property>
+                <property name="spacing">
+                 <number>0</number>
+                </property>
+                <item>
+                 <widget class="QWidget" name="processedMockupHeader">
+                  <property name="minimumSize">
+                   <size>
+                    <width>0</width>
+                    <height>32</height>
+                   </size>
+                  </property>
+                  <property name="maximumSize">
+                   <size>
+                    <width>16777215</width>
+                    <height>32</height>
+                   </size>
+                  </property>
+                  <property name="styleSheet">
+                   <string>background:#1e1e1e;color:#f5f5f5;border-bottom:1px solid #333;</string>
+                  </property>
+                  <layout name="processedMockupTitleRow" class="QHBoxLayout" stretch="1,0,0">
+                   <property name="leftMargin">
+                    <number>8</number>
+                   </property>
+                   <property name="topMargin">
+                    <number>0</number>
+                   </property>
+                   <property name="rightMargin">
+                    <number>8</number>
+                   </property>
+                   <property name="bottomMargin">
+                    <number>0</number>
+                   </property>
+                   <property name="spacing">
+                    <number>6</number>
+                   </property>
+                   <item>
+                    <widget class="QLabel" name="processedMockupTitle">
+                     <property name="text">
+                      <string>处理后</string>
+                     </property>
+                     <property name="styleSheet">
+                      <string>font-weight:600;background:transparent;</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QLabel" name="processedMockupStatus">
+                     <property name="text">
+                      <string>VS · 待渲染</string>
+                     </property>
+                     <property name="styleSheet">
+                      <string>color:#c8c8c8;background:transparent;</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QLabel" name="processedMockupZoom">
+                     <property name="text">
+                      <string>100%</string>
+                     </property>
+                     <property name="styleSheet">
+                      <string>color:#8fbceb;background:transparent;</string>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QLabel" name="processedMockupStage">
+                  <property name="text">
+                   <string>等待视频</string>
+                  </property>
+                  <property name="styleSheet">
+                   <string>background:#101010;color:#9a9a9a;</string>
+                  </property>
+                  <property name="alignment">
+                   <enum>Qt::AlignmentFlag::AlignCenter</enum>
+                  </property>
+                 </widget>
+                </item>
+               </layout>
               </widget>
              </item>
             </layout>
            </widget>
           </item>
          </layout>
+         <property name="minimumSize">
+          <size>
+           <width>640</width>
+           <height>240</height>
+          </size>
+         </property>
         </widget>
        </item>
        <item>
@@ -738,15 +1046,23 @@
           </property>
           <item>
            <widget class="QLabel" name="rendererSourceMonitor">
+            <property name="styleSheet">
+             <string>font-family:Consolas;</string>
+            </property>
             <property name="text">
-             <string>源视频 · CPU --  GPU --  内存 --  丢帧 --</string>
+             <string>源视频 · CPU --  GPU --  内存 --
+丢帧 0 / 0 (0.00%)</string>
             </property>
            </widget>
           </item>
           <item>
            <widget class="QLabel" name="rendererProcessedMonitor">
+            <property name="styleSheet">
+             <string>font-family:Consolas;</string>
+            </property>
             <property name="text">
-             <string>处理后 · CPU --  GPU --  内存 --  丢帧 --</string>
+             <string>处理后 · CPU --  GPU --  内存 --
+丢帧 0 / 0 (0.00%)</string>
             </property>
            </widget>
           </item>
@@ -892,7 +1208,7 @@
                 <widget class="QWidget" name="rendererFileInput">
                  <property name="minimumSize">
                   <size>
-                   <width>120</width>
+                   <width>218</width>
                    <height>30</height>
                   </size>
                  </property>
@@ -960,10 +1276,34 @@
                         <property name="placeholderText">
                          <string>选择或拖入视频</string>
                         </property>
+                        <property name="minimumSize">
+                         <size>
+                          <width>0</width>
+                          <height>30</height>
+                         </size>
+                        </property>
+                        <property name="maximumSize">
+                         <size>
+                          <width>16777215</width>
+                          <height>30</height>
+                         </size>
+                        </property>
                        </widget>
                       </item>
                      </layout>
                     </widget>
+                    <property name="minimumSize">
+                     <size>
+                      <width>0</width>
+                      <height>30</height>
+                     </size>
+                    </property>
+                    <property name="maximumSize">
+                     <size>
+                      <width>16777215</width>
+                      <height>30</height>
+                     </size>
+                    </property>
                    </widget>
                   </item>
                   <item>
@@ -1055,6 +1395,23 @@
                     <property name="checked">
                      <bool>true</bool>
                     </property>
+                    <property name="toolTip">
+                     <string>拖动画面</string>
+                    </property>
+                    <property name="accessibleName">
+                     <string>拖动画面</string>
+                    </property>
+                    <property name="icon">
+                     <iconset resource="../../assets/icons/icons.qrc">
+                      <normaloff>:/icons/renderer-pan.svg</normaloff>
+                     </iconset>
+                    </property>
+                    <property name="iconSize">
+                     <size>
+                      <width>20</width>
+                      <height>20</height>
+                     </size>
+                    </property>
                    </widget>
                   </item>
                   <item>
@@ -1079,6 +1436,23 @@
                     </property>
                     <property name="checked">
                      <bool>false</bool>
+                    </property>
+                    <property name="toolTip">
+                     <string>矩形框选：在原视频上拖动（右键切换为圆形）</string>
+                    </property>
+                    <property name="accessibleName">
+                     <string>矩形框选：在原视频上拖动（右键切换为圆形）</string>
+                    </property>
+                    <property name="icon">
+                     <iconset resource="../../assets/icons/icons.qrc">
+                      <normaloff>:/icons/renderer-box.svg</normaloff>
+                     </iconset>
+                    </property>
+                    <property name="iconSize">
+                     <size>
+                      <width>20</width>
+                      <height>20</height>
+                     </size>
                     </property>
                    </widget>
                   </item>
@@ -1105,13 +1479,13 @@
                  </property>
                  <property name="minimumSize">
                   <size>
-                   <width>0</width>
+                   <width>42</width>
                    <height>30</height>
                   </size>
                  </property>
                  <property name="maximumSize">
                   <size>
-                   <width>16777215</width>
+                   <width>42</width>
                    <height>30</height>
                   </size>
                  </property>
@@ -1124,19 +1498,25 @@
                  </property>
                  <property name="minimumSize">
                   <size>
-                   <width>0</width>
+                   <width>42</width>
                    <height>30</height>
                   </size>
                  </property>
                  <property name="maximumSize">
                   <size>
-                   <width>16777215</width>
+                   <width>42</width>
                    <height>30</height>
                   </size>
                  </property>
                 </widget>
                </item>
               </layout>
+              <property name="minimumSize">
+               <size>
+                <width>360</width>
+                <height>0</height>
+               </size>
+              </property>
              </widget>
             </item>
             <item>
@@ -1146,13 +1526,13 @@
               </property>
               <property name="minimumSize">
                <size>
-                <width>0</width>
+                <width>44</width>
                 <height>30</height>
                </size>
               </property>
               <property name="maximumSize">
                <size>
-                <width>16777215</width>
+                <width>44</width>
                 <height>30</height>
                </size>
               </property>
@@ -1166,7 +1546,7 @@
                 <verstretch>0</verstretch>
                </sizepolicy>
               </property>
-              <layout class="QHBoxLayout" name="transportRightLayout" stretch="0,0,0,1,0,0">
+              <layout class="QHBoxLayout" name="transportRightLayout" stretch="0,0,0,0,0,1">
                <property name="leftMargin">
                 <number>0</number>
                </property>
@@ -1189,13 +1569,13 @@
                  </property>
                  <property name="minimumSize">
                   <size>
-                   <width>0</width>
+                   <width>42</width>
                    <height>30</height>
                   </size>
                  </property>
                  <property name="maximumSize">
                   <size>
-                   <width>16777215</width>
+                   <width>42</width>
                    <height>30</height>
                   </size>
                  </property>
@@ -1208,13 +1588,13 @@
                  </property>
                  <property name="minimumSize">
                   <size>
-                   <width>0</width>
+                   <width>42</width>
                    <height>30</height>
                   </size>
                  </property>
                  <property name="maximumSize">
                   <size>
-                   <width>16777215</width>
+                   <width>42</width>
                    <height>30</height>
                   </size>
                  </property>
@@ -1227,13 +1607,13 @@
                  </property>
                  <property name="minimumSize">
                   <size>
-                   <width>0</width>
+                   <width>70</width>
                    <height>30</height>
                   </size>
                  </property>
                  <property name="maximumSize">
                   <size>
-                   <width>16777215</width>
+                   <width>70</width>
                    <height>30</height>
                   </size>
                  </property>
@@ -1287,31 +1667,88 @@
                <item>
                 <widget class="QComboBox" name="rendererScaling">
                  <property name="sizePolicy">
-                  <sizepolicy hsizetype="Fixed" vsizetype="Preferred">
+                  <sizepolicy hsizetype="Ignored" vsizetype="Preferred">
                    <horstretch>0</horstretch>
                    <verstretch>0</verstretch>
                   </sizepolicy>
                  </property>
                  <property name="minimumSize">
                   <size>
-                   <width>0</width>
+                   <width>80</width>
                    <height>30</height>
                   </size>
                  </property>
                  <property name="maximumSize">
                   <size>
-                   <width>16777215</width>
+                   <width>194</width>
                    <height>30</height>
                   </size>
                  </property>
+                 <property name="sizeAdjustPolicy">
+                  <enum>QComboBox::SizeAdjustPolicy::AdjustToContents</enum>
+                 </property>
+                 <item>
+                  <property name="text">
+                   <string>放大：Nearest</string>
+                  </property>
+                 </item>
+                 <item>
+                  <property name="text">
+                   <string>放大：Bilinear</string>
+                  </property>
+                 </item>
+                 <item>
+                  <property name="text">
+                   <string>放大：Bicubic</string>
+                  </property>
+                 </item>
+                 <item>
+                  <property name="text">
+                   <string>放大：Lanczos 3</string>
+                  </property>
+                 </item>
+                 <item>
+                  <property name="text">
+                   <string>放大：Jinc 2</string>
+                  </property>
+                 </item>
+                 <item>
+                  <property name="text">
+                   <string>放大：Spline36</string>
+                  </property>
+                 </item>
+                 <item>
+                  <property name="text">
+                   <string>放大：Super-XBR (单阶段)</string>
+                  </property>
+                 </item>
+                 <item>
+                  <property name="text">
+                   <string>放大：Lanczos 4</string>
+                  </property>
+                 </item>
                  <item>
                   <property name="text">
                    <string>缩放：D3D11 原生直通</string>
                   </property>
                  </item>
+                 <item>
+                  <property name="text">
+                   <string>放大：OpenNGU</string>
+                  </property>
+                 </item>
+                 <property name="currentIndex">
+                  <number>8</number>
+                 </property>
                 </widget>
                </item>
               </layout>
+              <property name="minimumSize">
+               <size>
+                <width>360</width>
+                <height>0</height>
+               </size>
+              </property>
              </widget>
             </item>
            </layout>
@@ -1320,11 +1757,28 @@
         </widget>
        </item>
       </layout>
+      <property name="geometry">
+       <rect>
+        <x>0</x>
+        <y>0</y>
+        <width>1098</width>
+        <height>820</height>
+       </rect>
+      </property>
+      <property name="sizePolicy">
+       <sizepolicy hsizetype="Expanding" vsizetype="Preferred">
+        <horstretch>1</horstretch>
+        <verstretch>0</verstretch>
+       </sizepolicy>
+      </property>
      </widget>
     </widget>
    </item>
   </layout>
  </widget>
- <resources/>
+ <resources>
+  <include location="../../assets/icons/icons.qrc"/>
+  <include location="../../assets/startup.qrc"/>
+ </resources>
  <connections/>
 </ui>

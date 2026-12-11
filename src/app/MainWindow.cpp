@@ -141,14 +141,8 @@ void setSelectionToolShape(QToolButton *button, bool circle)
                              : MainWindow::tr("矩形框选：在原视频上拖动（右键切换为圆形）");
     button->setToolTip(hint);
     button->setAccessibleName(hint);
-    QPixmap icon(20, 20);
-    icon.fill(Qt::transparent);
-    QPainter painter(&icon);
-    painter.setPen(QPen(button->palette().color(QPalette::ButtonText), 1.5, Qt::DashLine));
-    if (circle) painter.drawEllipse(3, 3, 14, 14);
-    else painter.drawRect(3, 4, 14, 12);
-    painter.end();
-    button->setIcon(icon);
+    button->setIcon(QIcon(circle ? QStringLiteral(":/icons/renderer-circle.svg")
+                                 : QStringLiteral(":/icons/renderer-box.svg")));
 }
 
 }
@@ -170,10 +164,6 @@ MainWindow::MainWindow(QWidget *parent)
     setupSidebar(form);
     setupParameterPanel(form);
     setupWorkspace(form);
-    content_->setSizes({280, 320, 1156});
-    content_->setStretchFactor(0, 0);
-    content_->setStretchFactor(1, 0);
-    content_->setStretchFactor(2, 1);
 
     routeChoice_ = form.rendererRouteChoice;
     addRouteButton_ = form.rendererAddRoute;
@@ -784,8 +774,7 @@ void MainWindow::setupSidebar(const Ui::RendererPage &form)
     sourceChoice_->setObjectName("rendererSourceChoice");
     sourceChoice_->setMinimumContentsLength(6);
     sourceChoice_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    for (auto *control : QList<QWidget *>{sourcePath_, sourceChoice_, sourceInputStack_})
-        control->setFixedHeight(30);
+    sourceChoice_->setFixedHeight(30);
     sourceInputStack_->addWidget(sourceChoice_);
     connect(sourceChoice_, &QComboBox::currentIndexChanged, this, [this](int index) {
         if (index >= 0) loadSource(sourceChoice_->itemData(index).toString());
@@ -805,28 +794,9 @@ void MainWindow::setupSidebar(const Ui::RendererPage &form)
     });
 
     auto *tools = new QButtonGroup(form.rendererFileInput);
-    auto *pan = form.rendererPanTool;
-    pan->setToolTip(tr("拖动画面"));
-    pan->setAccessibleName(pan->toolTip());
-    QPixmap icon(20, 20);
-    icon.fill(Qt::transparent);
-    QPainter painter(&icon);
-    painter.setPen(QPen(pan->palette().color(QPalette::ButtonText), 1.5));
-    painter.drawLine(3, 10, 17, 10);
-    painter.drawLine(10, 3, 10, 17);
-    for (int angle : {0, 90, 180, 270}) {
-        painter.save();
-        painter.translate(10, 10);
-        painter.rotate(angle);
-        painter.drawPolyline(QPolygonF{QPointF(-3, -4), QPointF(0, -7), QPointF(3, -4)});
-        painter.restore();
-    }
-    painter.end();
-    pan->setIcon(icon);
     selectionTool_ = form.rendererSelectionTool;
     selectionTool_->setContextMenuPolicy(Qt::PreventContextMenu);
-    setSelectionToolShape(selectionTool_, false);
-    tools->addButton(pan, 0);
+    tools->addButton(form.rendererPanTool, 0);
     tools->addButton(selectionTool_, 1);
     connect(tools, &QButtonGroup::idClicked, this, [this](int selected) {
         sourcePane_->setBoxSelection(selected == 1);
@@ -835,7 +805,6 @@ void MainWindow::setupSidebar(const Ui::RendererPage &form)
     catalogSearch_ = form.rendererCatalogSearch;
     catalogList_ = form.rendererCatalog;
     catalogCategory_ = form.rendererCatalogCategory;
-    catalogCategory_->addItem(QStringLiteral("全部"));
     catalogCategory_->addItems(FilterCatalog::categories());
     pipelineList_ = form.rendererPipeline;
     auto *add = form.addFilter;
@@ -879,14 +848,12 @@ void MainWindow::setupSidebar(const Ui::RendererPage &form)
     });
 
     setupTimeGroups(form);
-    form.rendererLeftColumn->setSizes({400, 400});
 }
 
 void MainWindow::setupParameterPanel(const Ui::RendererPage &form)
 {
     parameterEditor_ = new ParameterEditor(form.rendererParameters);
     form.rendererParameters->setWidget(parameterEditor_);
-    form.rendererRightColumn->setSizes({400, 400});
     connect(parameterEditor_, &ParameterEditor::parameterChanged, this,
             [this](const QString &id, const QVariant &value) {
         activePreset_.clear();
@@ -905,8 +872,6 @@ void MainWindow::setupWorkspace(const Ui::RendererPage &form)
     syncView_ = form.syncView;
     vrrPresent_ = form.vrrPresent;
     vrrPacing_ = form.vrrPacing;
-    vrrPresent_->setProperty("vrrToggle", true);
-    vrrPacing_->setProperty("vrrToggle", true);
     vrrPresent_->setToolTip(QStringLiteral("调用 FFF3FP_SetPresentConfig；不支持时保持 VSync。"));
     vrrPacing_->setToolTip(QStringLiteral("调用 FFF3FP_SetPacingConfig；建议与 VRR 低延迟配合。"));
 
@@ -951,43 +916,28 @@ void MainWindow::setupTransport(const Ui::RendererPage &form)
     auto *nextKey = form.rendererNextKeyframe;
     decoderButton_ = form.rendererDecoder;
 
-    const int stepWidth = qMax(previous->sizeHint().width(), next->sizeHint().width());
-    previous->setFixedWidth(stepWidth);
-    next->setFixedWidth(stepWidth);
-    previousKey->setFixedWidth(42);
-    nextKey->setFixedWidth(42);
     previousKey->setToolTip(tr("上一个关键帧"));
     previousKey->setAccessibleName(previousKey->toolTip());
     nextKey->setToolTip(tr("下一个关键帧"));
     nextKey->setAccessibleName(nextKey->toolTip());
-    playButton_->setFixedWidth(playButton_->sizeHint().width());
-    decoderButton_->setFixedWidth(qMax(70, decoderButton_->sizeHint().width()));
     decoderButton_->setToolTip(tr("切换 3FP 硬件 / 软件解码"));
     connect(compareView_, &CompareView::visiblePaneCountChanged, mode, [mode](int count) {
         mode->setItemText(1, count == 4 ? QStringLiteral("A/B/C/D 滑块")
                          : count == 3 ? QStringLiteral("A/B/C 滑块") : QStringLiteral("A/B 滑块"));
     });
-    scaler->clear();
-    scaler->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-    scaler->addItem(QStringLiteral("放大：Nearest"), static_cast<int>(ThreeFpScalingAlgorithm::Nearest));
-    scaler->addItem(QStringLiteral("放大：Bilinear"), static_cast<int>(ThreeFpScalingAlgorithm::Bilinear));
-    scaler->addItem(QStringLiteral("放大：Bicubic"), static_cast<int>(ThreeFpScalingAlgorithm::Bicubic));
-    scaler->addItem(QStringLiteral("放大：Lanczos 3"), static_cast<int>(ThreeFpScalingAlgorithm::Lanczos3));
-    scaler->addItem(QStringLiteral("放大：Jinc 2"), static_cast<int>(ThreeFpScalingAlgorithm::Jinc2));
-    scaler->addItem(QStringLiteral("放大：Spline36"), static_cast<int>(ThreeFpScalingAlgorithm::Spline36));
-    scaler->addItem(QStringLiteral("放大：Super-XBR (单阶段)"), static_cast<int>(ThreeFpScalingAlgorithm::SuperXbrSinglePass));
-    scaler->addItem(QStringLiteral("放大：Lanczos 4"), static_cast<int>(ThreeFpScalingAlgorithm::Lanczos4));
-    scaler->addItem(QStringLiteral("缩放：D3D11 原生直通"),7);
-    scaler->setCurrentIndex(scaler->count()-1);
-    scaler->addItem(QStringLiteral("放大：OpenNGU"),15);
+    // The display labels and order are shared with Designer in RendererPage.ui.
+    constexpr ThreeFpScalingAlgorithm scaling[] = {
+        ThreeFpScalingAlgorithm::Nearest, ThreeFpScalingAlgorithm::Bilinear,
+        ThreeFpScalingAlgorithm::Bicubic, ThreeFpScalingAlgorithm::Lanczos3,
+        ThreeFpScalingAlgorithm::Jinc2, ThreeFpScalingAlgorithm::Spline36,
+        ThreeFpScalingAlgorithm::SuperXbrSinglePass, ThreeFpScalingAlgorithm::Lanczos4,
+        ThreeFpScalingAlgorithm::D3D11Native
+    };
+    for (int i = 0; i < int(std::size(scaling)); ++i)
+        scaler->setItemData(i, static_cast<int>(scaling[i]));
+    scaler->setItemData(scaler->count() - 1, 15);
     scaler->setItemData(scaler->count()-1,QStringLiteral("OpenNGU 仅用于 BT.709 SDR 放大；缩小默认回退 D3D11 原生直通。不兼容色彩或缺失资源时回退 Jinc。"),Qt::ToolTipRole);
     scaler->setToolTip(QStringLiteral("D3D11 使用与播放器相同的原生直通；其他算法的缩小使用 Lanczos 3。"));
-    form.rendererFileInput->setMinimumWidth(form.fileRow->minimumSize().width());
-    const int sideWidth = qMax(form.transportLeftLayout->minimumSize().width(),
-                               form.transportRightLayout->minimumSize().width());
-    form.transportLeft->setMinimumWidth(sideWidth);
-    form.transportRight->setMinimumWidth(sideWidth);
-
     connect(mode, &QComboBox::currentIndexChanged, this, [this](int index) {
         compareView_->setMode(index == 1 ? CompareMode::Slider : CompareMode::SideBySide);
         QTimer::singleShot(40, this, [this] {
@@ -1127,6 +1077,7 @@ void MainWindow::connectPlayback()
 
 void MainWindow::populateCatalog()
 {
+    catalogList_->clear();
     int textWidth = 0;
     for (const auto &definition : FilterCatalog::all()) {
         auto *item = new QListWidgetItem(definition.name, catalogList_);
@@ -1136,8 +1087,7 @@ void MainWindow::populateCatalog()
         item->setToolTip(QStringLiteral("%1 · %2\n%3\n依赖 namespace: %4").arg(definition.name, definition.category, definition.description, definition.pluginNamespace));
     }
     auto *sidebar = findChild<QWidget *>(QStringLiteral("processingSidebar"));
-    sidebar->setMinimumWidth(std::max(250, textWidth + 44));
-    sidebar->setMaximumWidth(std::max(360, sidebar->minimumWidth()));
+    sidebar->setMinimumWidth(std::max(sidebar->minimumWidth(), textWidth + 44));
     if (catalogList_->count() > 0)
         catalogList_->setCurrentRow(0);
 }
