@@ -193,6 +193,12 @@ void PreviewPane::setBoxSelection(bool enabled)
     surface_->setCursor(enabled || zoom_ <= 1 ? Qt::CrossCursor : Qt::OpenHandCursor);
 }
 
+void PreviewPane::setCircleSelection(bool circle)
+{
+    circleSelection_ = circle;
+    clearSelection();
+}
+
 QRectF PreviewPane::videoRect() const
 {
     const QSizeF fitted = QSizeF(videoSize_).scaled(QSizeF(surface_->size()), Qt::KeepAspectRatio) * zoom_;
@@ -297,15 +303,24 @@ bool PreviewPane::eventFilter(QObject *watched, QEvent *event)
     if (event->type() == QEvent::MouseMove) {
         const auto *mouse = static_cast<QMouseEvent *>(event);
         if (selecting_) {
-            const auto box = QRectF(selectionStart_, mouse->position()).normalized()
-                .intersected(videoRect()).intersected(surface_->rect()).toAlignedRect();
-            if (box.width() < 3 || box.height() < 3) {
+            const auto clip = videoRect().intersected(surface_->rect()).toAlignedRect();
+            QRect bounds = QRectF(selectionStart_, mouse->position()).normalized().toAlignedRect().intersected(clip);
+            auto shape = QRegion::Rectangle;
+            if (circleSelection_) {
+                const auto delta = mouse->position() - selectionStart_;
+                const auto radius = std::hypot(delta.x(), delta.y());
+                bounds = QRectF(selectionStart_ - QPointF(radius, radius), QSizeF(radius * 2, radius * 2)).toAlignedRect();
+                shape = QRegion::Ellipse;
+            }
+            const auto edge = QRegion(bounds, shape).subtracted(QRegion(bounds.adjusted(2, 2, -2, -2), shape))
+                .intersected(QRegion(clip));
+            if (bounds.width() < 3 || bounds.height() < 3 || edge.isEmpty()) {
                 selection_->hide();
                 return true;
             }
-            selection_->setGeometry(box);
-            const auto edge = selection_->rect();
-            selection_->setMask(QRegion(edge).subtracted(QRegion(edge.adjusted(2, 2, -2, -2))));
+            const auto visible = bounds.intersected(clip);
+            selection_->setGeometry(visible);
+            selection_->setMask(edge.translated(-visible.topLeft()));
             selection_->show();
             selection_->raise();
             return true;
@@ -355,6 +370,18 @@ bool PreviewPane::eventFilter(QObject *watched, QEvent *event)
         const auto *mouse = static_cast<QMouseEvent *>(event);
         if (mouse->button() == Qt::LeftButton && selecting_) {
             const auto bounds = videoRect();
+            if (circleSelection_) {
+                clearSelection();
+                if (bounds.isEmpty()) return true;
+                const double scale = videoSize_.width() / bounds.width();
+                const auto delta = (mouse->position() - selectionStart_) * scale;
+                const auto radius = qRound(std::hypot(delta.x(), delta.y()));
+                const auto origin = ((selectionStart_ - bounds.topLeft()) * scale).toPoint();
+                const QPoint center(qBound(0, origin.x(), videoSize_.width() - 1),
+                                    qBound(0, origin.y(), videoSize_.height() - 1));
+                if (radius > 0) emit circleSelected(center, radius);
+                return true;
+            }
             const auto visible = QRectF(selectionStart_, mouse->position()).normalized()
                 .intersected(bounds).intersected(surface_->rect());
             clearSelection();

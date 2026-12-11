@@ -1,4 +1,5 @@
 #include "app/MainWindow.h"
+#include "ui_RendererPage.h"
 #include <QInputDialog>
 #include <QTimer>
 #include <QLabel>
@@ -105,35 +106,20 @@ void MainWindow::updateTimeGroupBounds()
     const qint64 maximum=timeGroupIndex_+1<timeGroups_.size()?groupFrameBoundary(timeGroups_[timeGroupIndex_+1])-1:sourceTotalFrames_>0?sourceTotalFrames_-1:INT_MAX;
     groupFrame_->setRange(int(qMin<qint64>(minimum,INT_MAX)),int(qBound<qint64>(minimum,maximum,INT_MAX)));groupFrame_->setValue(int(groupFrameBoundary(timeGroups_[timeGroupIndex_])));groupFrame_->setEnabled(timeGroupIndex_>0&&fpsKnown);
 }
-QWidget *MainWindow::buildTimeGroups(){
-    auto *panel=new QWidget(this);panel->setObjectName("rendererTimeGroups");auto *layout=new QVBoxLayout(panel);layout->setContentsMargins(8,8,8,8);
-    layout->addWidget(new QLabel(QStringLiteral("当前时间组"),panel));
-    timeGroupList_=new QListWidget(panel);timeGroupList_->setObjectName("rendererTimeGroupList");timeGroupList_->setContextMenuPolicy(Qt::CustomContextMenu);layout->addWidget(timeGroupList_,1);
+void MainWindow::setupTimeGroups(const Ui::RendererPage &form)
+{
+    timeGroupList_ = form.rendererTimeGroupList;
+    timeGroupList_->setContextMenuPolicy(Qt::CustomContextMenu);
     timeGroupList_->setEditTriggers(QAbstractItemView::EditKeyPressed);
     timeGroupList_->setItemDelegate(new TimeGroupNameEditor(timeGroupList_));
     connect(timeGroupList_, &QListWidget::itemDoubleClicked, timeGroupList_, &QListWidget::editItem);
-    auto *bounds = new QHBoxLayout;
-    bounds->setSpacing(4);
-    groupStart_=new QSpinBox(panel);groupStart_->setObjectName("rendererTimeGroupStart");groupStart_->setSuffix(QStringLiteral(" 秒开始"));
-    groupFrame_=new QSpinBox(panel);groupFrame_->setObjectName("rendererTimeGroupFrame");groupFrame_->setRange(0,INT_MAX);groupFrame_->setSuffix(QStringLiteral(" 帧开始"));
+    groupStart_ = form.rendererTimeGroupStart;
+    groupFrame_ = form.rendererTimeGroupFrame;
+    groupFrame_->setRange(0, INT_MAX);
     groupFrame_->setToolTip(QStringLiteral("按 CFR 源帧设置边界。源帧号从 0 开始，新时间组包含此帧。"));
-    for (auto *input : {groupStart_, groupFrame_}) {
-        input->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-        bounds->addWidget(input, 1);
-    }
-    layout->addLayout(bounds);
-    auto *row = new QHBoxLayout;
-    row->setSpacing(4);
-    auto *add = new QPushButton(QStringLiteral("新建时间组"), panel);
-    auto *addFrame = new QPushButton(QStringLiteral("按帧新建"), panel);
-    auto *remove = new QPushButton(QStringLiteral("删除"), panel);
-    addFrame->setObjectName("rendererAddFrameGroup");
-    for (auto *button : {add, addFrame, remove}) {
-        button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-        row->addWidget(button);
-    }
-    row->addStretch();
-    layout->addLayout(row);
+    auto *add = form.addTimeGroup;
+    auto *addFrame = form.rendererAddFrameGroup;
+    auto *remove = form.removeTimeGroup;
     connect(timeGroupList_,&QListWidget::currentRowChanged,this,[this](int index){if(index<0)return;timeGroups_=currentTimeGroups();refreshTimeGroups(index);});
     connect(timeGroupList_, &QListWidget::itemChanged, this, [this](QListWidgetItem *item) {
         const int row = timeGroupList_->row(item);
@@ -178,6 +164,5 @@ QWidget *MainWindow::buildTimeGroups(){
     groupStart_->setRange(0, 0);
     groupStart_->setEnabled(false);
     groupFrame_->setEnabled(false);
-    return panel;
 }
 }

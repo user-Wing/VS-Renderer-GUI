@@ -760,6 +760,39 @@ private slots:
         QVERIFY(window.loadSource(file));QTest::qWait(700);for(int i=1;i<4;++i)QCOMPARE(view->pane(i)->findChild<QLabel*>("previewPlaceholder")->text(),hint);
         window.removeRoute();window.removeRoute();bool processed=false;for(auto *label:window.processedPane_->findChildren<QLabel*>())processed|=label->text()=="处理后";QVERIFY(processed);
     }
+    void rendererTransportKeepsCenterAndButtonSpacing()
+    {
+        MainWindow window;
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QList<QPushButton *> buttons;
+        for (const auto *name : {"rendererPreviousKeyframe", "rendererPreviousFrame", "rendererPlay",
+                                "rendererNextFrame", "rendererNextKeyframe", "rendererDecoder"}) {
+            auto *button = window.findChild<QPushButton *>(name);
+            QVERIFY(button);
+            buttons.append(button);
+        }
+        QList<int> widths;
+        for (int width : {1500, 1800, 2100}) {
+            window.resize(width, 800);
+            QCoreApplication::processEvents();
+            const auto *play = buttons[2];
+            const auto *view = window.compareView_;
+            QVERIFY(qAbs(play->mapToGlobal(QPoint(play->width() / 2, 0)).x()
+                         - view->mapToGlobal(QPoint(view->width() / 2, 0)).x()) <= 1);
+            QList<int> currentWidths, currentGaps;
+            for (int i = 0; i < buttons.size(); ++i) {
+                currentWidths.append(buttons[i]->width());
+                if (i > 0) currentGaps.append(buttons[i]->mapToGlobal(QPoint()).x()
+                    - buttons[i - 1]->mapToGlobal(QPoint(buttons[i - 1]->width(), 0)).x());
+            }
+            QCOMPARE(currentWidths[1], currentWidths[3]);
+            QCOMPARE(currentGaps, QList<int>({6, 6, 6, 6, 6}));
+            if (!widths.isEmpty()) QCOMPARE(currentWidths, widths);
+            widths = currentWidths;
+        }
+    }
+
     void removingHiddenRoutesKeepsDifferenceFrames()
     {
         QTemporaryDir directory;

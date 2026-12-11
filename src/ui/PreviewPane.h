@@ -39,6 +39,8 @@ public:
     void setPixelText(const QString &text);
     void setComparisonPan(bool enabled) { comparisonPan_ = enabled; }
     void setBoxSelection(bool enabled);
+    void setCircleSelection(bool circle);
+    bool circleSelection() const { return circleSelection_; }
     void clearSelection();
 
 signals:
@@ -47,6 +49,7 @@ signals:
     void redrawRequested();
     void activated();
     void boxSelected(const QRect &pixelRegion);
+    void circleSelected(QPoint center, int radius);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -80,6 +83,7 @@ private:
     QWidget *selection_ = nullptr;
     QPointF selectionStart_;
     bool boxSelection_ = false;
+    bool circleSelection_ = false;
     bool selecting_ = false;
 };
 

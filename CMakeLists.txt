@@ -170,6 +170,7 @@ qt_add_executable(VSRenderer WIN32
     src/player/PlayerResources.cpp
     src/player/PlayerLanguage.cpp
     src/app/MainWindow.cpp
+    src/app/RendererPage.ui
     src/app/MainWindow.h
     src/app/Style.cpp
     src/app/Style.h

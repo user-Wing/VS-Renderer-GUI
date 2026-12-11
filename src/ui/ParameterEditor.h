@@ -22,6 +22,7 @@ public:
     void setNode(const FilterDefinition *definition, const FilterNode *node);
     void setInputSize(QSize size);
     bool applyPreviewSelection(const QRect &box);
+    bool applyPreviewCircle(QPoint center, int radius);
 
 signals:
     void parameterChanged(const QString &parameterId, const QVariant &value);
@@ -32,6 +33,7 @@ private:
     void updateTextHeights();
     void clear();
     void buildRegionRows();
+    void appendPreviewRegion(const QVariantMap &region);
     QGridLayout *form_ = nullptr;
     QSize inputSize_;
     QSpinBox *shaderWidth_ = nullptr;

@@ -84,7 +84,7 @@ Renderer手动预览入口为`MainWindow::validateScript`；加路、换源和�
 
 | 入口与导航 | 文件 |
 | --- | --- |
-| Renderer：左栏展开导航 → 工作台导入 → 时间组/处理链 → 参数/脚本 → 源与输出预览 | `src/app/MainWindow*.cpp`、`src/ui/NavigationIcons.h`、`ParameterEditor.cpp`、`CompareView.cpp` |
+| Renderer：左栏展开导航 → 工作台导入 → 时间组/处理链 → 参数/脚本 → 源与输出预览 | `src/app/RendererPage.ui` 管工作台主体布局，`src/app/MainWindow*.cpp` 连接行为并嵌入原生预览和参数编辑器，操作见 [Qt Designer 首页布局](docs/renderer-designer.md) |
 | Renderer：原画面框选、局部作用与差异路 | `PreviewPane.cpp` 换算源像素与屏幕拖动坐标，`FilterGraph` 保存范围，`VpyScriptBuilder` 和 `assets/regions.py` 生成遮罩。第一路异步预览由 `MainWindow::renderPrimaryRoute` 处理。`MainWindowRoutes.cpp` 创建差异路，减路时先更新路索引再通知 `CompareView` |
 | Renderer：左侧码流分析／顶部入口 → CodecScope | `BitstreamAnalysisView.cpp` 维护全片时间轴；`BitstreamAnalysis.cpp` 用 FFprobe 索引视频轨，按需用本机解析器和 FFmpeg 读取当前帧附近的语法；`BitstreamAnalysisPlugins.cpp` 执行本地 NAL／SEI 插件 |
 | Renderer：论坛社区 → 下载 | `CommunityPage.cpp` 获取网站配置，`AListDownloadPage.cpp` 匿名展开公开目录并调用随包的 aria2-next |

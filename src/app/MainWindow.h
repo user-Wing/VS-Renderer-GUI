@@ -31,6 +31,8 @@ class QSplitter;
 class QSpinBox;
 class QKeyEvent;
 
+namespace Ui { class RendererPage; }
+
 class TestAnalysis;
 class TestAgentIntegration;
 
@@ -78,16 +80,16 @@ private:
     void initializeAgentInteractions();
     void submitAgentInput(const QString &text);
     void refreshAgentCompletions();
-    QWidget *buildSidebar();
-    QWidget *buildParameterPanel();
+    void setupSidebar(const Ui::RendererPage &form);
+    void setupParameterPanel(const Ui::RendererPage &form);
     QWidget *buildSettingsPage();
     QWidget *buildShortcutSettings();
     QWidget *buildContextMenuSettings();
     QWidget *buildRecoverySettings();
-    QWidget *buildWorkspace();
-    QWidget *buildTransport();
+    void setupWorkspace(const Ui::RendererPage &form);
+    void setupTransport(const Ui::RendererPage &form);
     void applyPreviewScaling();
-    QWidget *buildTimeGroups();
+    void setupTimeGroups(const Ui::RendererPage &form);
     void updateTimeGroupBounds();
     void refreshTimeGroups(int selected);
     QList<FilterTimeGroup> currentTimeGroups() const;
@@ -213,7 +215,8 @@ private:
     QSpinBox *groupStart_ = nullptr, *groupFrame_ = nullptr;
     qint64 groupFrameBoundary(const FilterTimeGroup &group) const;
     QSplitter *content_ = nullptr;
-    QWidget *featureOne_ = nullptr, *featureTwo_ = nullptr, *pipelinePanel_ = nullptr, *fileInput_ = nullptr;
+    QWidget *featureOne_ = nullptr, *featureTwo_ = nullptr;
+    QToolButton *selectionTool_ = nullptr;
     QList<int> featureWidths_{290,310};
     PlayerResources resources_;
     QLabel *sourceMonitor_ = nullptr, *processedMonitor_ = nullptr;

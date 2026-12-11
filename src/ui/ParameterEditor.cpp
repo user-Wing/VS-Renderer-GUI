@@ -385,17 +385,30 @@ bool ParameterEditor::applyPreviewSelection(const QRect &box)
     if (!regionTable_) return false;
     const int shape = regionShape_->currentIndex();
     const bool circle = shape == 2;
-    regions_.append(QVariantMap{{"enabled", true}, {"shape", shape},
+    appendPreviewRegion(QVariantMap{{"enabled", true}, {"shape", shape},
         {"x1", box.x() + (circle ? box.width() / 2 : 0)}, {"y1", box.y() + (circle ? box.height() / 2 : 0)},
         {"x2", box.x() + box.width()}, {"y2", box.y() + box.height()},
         {"radius", qMax(1, qMin(box.width(), box.height()) / 2)}, {"corner", 0}});
+    return true;
+}
+
+bool ParameterEditor::applyPreviewCircle(QPoint center, int radius)
+{
+    if (!regionTable_ || radius <= 0) return false;
+    appendPreviewRegion({{"enabled", true}, {"shape", 2}, {"x1", center.x()}, {"y1", center.y()},
+                         {"x2", 0}, {"y2", 0}, {"radius", radius}, {"corner", 0}});
+    return true;
+}
+
+void ParameterEditor::appendPreviewRegion(const QVariantMap &region)
+{
+    regions_.append(region);
     buildRegionRows();
     const int row = int(regions_.size()) - 1;
     regionTable_->selectRow(row);
     regionTable_->scrollToItem(regionTable_->item(row, 0));
     emit parameterChanged("regions", regions_);
     regionsEnabled_->setChecked(true);
-    return true;
 }
 
 void ParameterEditor::buildRegionRows()

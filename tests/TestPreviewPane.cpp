@@ -75,6 +75,35 @@ private slots:
         QCOMPARE(pickers[2]->currentIndex(), 5);
     }
 
+    void circleSelectionUsesSourceCenterAndRadius()
+    {
+        PreviewPane pane("Test", {});
+        pane.resize(640, 432);
+        pane.setSurfaceActive(true);
+        pane.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&pane));
+        auto *surface = pane.surface();
+        pane.setVideoSize(surface->size() * 2);
+        pane.adoptView(2, .5f, -.25f);
+        pane.setCircleSelection(true);
+        pane.setBoxSelection(true);
+        QSignalSpy circles(&pane, &PreviewPane::circleSelected);
+        QSignalSpy boxes(&pane, &PreviewPane::boxSelected);
+        const QPoint center(25, 70);
+        const QPoint end = center + QPoint(30, 40);
+        QTest::mousePress(surface, Qt::LeftButton, {}, center);
+        QTest::mouseMove(surface, end);
+        auto *border = surface->findChild<QWidget *>("previewSelectionBorder");
+        QVERIFY(border && border->isVisible());
+        QCOMPARE(border->geometry().left(), 0);
+        QVERIFY(!border->mask().contains(border->mapFrom(surface, center)));
+        QTest::mouseRelease(surface, Qt::LeftButton, {}, end);
+        QCOMPARE(circles.size(), 1);
+        QCOMPARE(circles.first().at(0).toPoint(), center + QPoint(surface->width() / 4, 5 * surface->height() / 8));
+        QCOMPARE(circles.first().at(1).toInt(), 50);
+        QVERIFY(boxes.isEmpty());
+    }
+
     void horizontalDragKeepsVerticalPanWhenViewportMoves()
     {
         PreviewPane pane("Test", "Fit");
