@@ -18,6 +18,8 @@
 #include <QSettings>
 #include <QScreen>
 #include <QSlider>
+#include <QPainter>
+#include <QSvgRenderer>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <cmath>
@@ -30,6 +32,17 @@
 
 namespace vsr {
 namespace {
+QIcon volumeIcon(bool muted) {
+    // The portable layout can load before the SVG icon engine is registered.
+    QSvgRenderer svg(muted ? QStringLiteral(":/ui/microphone-muted.svg") : QStringLiteral(":/ui/microphone.svg"));
+    QPixmap pixels(60,60);
+    pixels.fill(Qt::transparent);
+    QPainter painter(&pixels);
+    svg.render(&painter);
+    painter.end();
+    return QIcon(pixels);
+}
+
 class RateSpinBox final : public QDoubleSpinBox {
 public:
     explicit RateSpinBox(QWidget *parent) : QDoubleSpinBox(parent) {}
@@ -53,7 +66,10 @@ void PlayerWindow::buildTransport(QVBoxLayout *layout) {
     volume_ = new QSlider(Qt::Horizontal, this); volume_->setObjectName("playerVolume"); volume_->setRange(0, 200); volume_->setValue(100); volume_->setFixedWidth(130); volume_->setToolTip(tr("音量"));transport->addWidget(volume_,0,1);
     auto *volumePercent=new QLineEdit("100%",this);volumePercent->setFixedWidth(54);volumePercent->setAlignment(Qt::AlignRight);volumePercent->setObjectName("playerVolumePercent");volumePercent->setMinimumWidth(volumePercent->fontMetrics().horizontalAdvance("100%"));
     connect(volumePercent,&QLineEdit::editingFinished,this,[this,volumePercent]{bool ok=false;auto text=volumePercent->text();text.remove('%');const int value=text.toInt(&ok);if(ok)volume_->setValue(std::clamp(value,0,200));volumePercent->setText(QString::number(volume_->value())+"%");});
-    const auto updateVolumeUi=[this,volumePercent]{volumePercent->setText(QString::number(volume_->value())+"%");mute_->setIcon(QIcon(mute_->isChecked()?":/ui/microphone-muted.svg":":/ui/microphone.svg"));mute_->setToolTip(mute_->isChecked()?tr("取消静音"):tr("静音"));mute_->setAccessibleName(mute_->toolTip());};updateVolumeUi();
+    const auto refreshMuteIcon=[this]{mute_->setIcon(volumeIcon(mute_->isChecked()));};
+    connect(mute_, &QPushButton::toggled, this, refreshMuteIcon);
+    refreshMuteIcon();
+    const auto updateVolumeUi=[this,volumePercent]{volumePercent->setText(QString::number(volume_->value())+"%");mute_->setToolTip(mute_->isChecked()?tr("取消静音"):tr("静音"));mute_->setAccessibleName(mute_->toolTip());};updateVolumeUi();
     const auto volume = [this,updateVolumeUi] {updateVolumeUi();clock_->setVolume(volume_->value() / 100.0f); clock_->setMuted(lavAudio_ || mute_->isChecked()); if (lav_) lav_->volume(volume_->value() / 100.0f,!lavAudio_ || mute_->isChecked());settings_->setValue("player/volume",volume_->value());settings_->setValue("player/muted",mute_->isChecked()); };
     connect(volume_, &QSlider::valueChanged, this, volume); connect(mute_, &QPushButton::toggled, this, volume);
     equalizerButton_=new QPushButton("EQ",this);equalizerButton_->setObjectName("playerEqualizerButton");equalizerButton_->setToolTip(tr("均衡器"));equalizerButton_->setFixedWidth(34);auto *audioFooter=new QWidget(controls_);audioFooter->setObjectName("playerVolumeFooter");audioFooter->setProperty("minimalControl",true);auto *audioRow=new QHBoxLayout(audioFooter);audioRow->setContentsMargins(0,0,0,0);audioRow->setSpacing(4);audioRow->addWidget(mute_);audioRow->addWidget(equalizerButton_);audioRow->addWidget(volumePercent);transport->addWidget(audioFooter,1,1);connect(equalizerButton_,&QPushButton::clicked,this,&PlayerWindow::showEqualizer);

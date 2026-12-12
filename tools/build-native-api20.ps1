@@ -13,58 +13,16 @@ $LibiamfRoot=(Resolve-Path -LiteralPath $LibiamfRoot).Path
 $checkout=(& git -C $NativeRoot rev-parse --show-toplevel).Trim()
 if($LASTEXITCODE -ne 0 -or (Resolve-Path -LiteralPath $checkout).Path -ne $NativeRoot){throw 'NativeRoot must be a separate FFF_Project Git checkout.'}
 $commit=(& git -C $NativeRoot rev-parse HEAD).Trim()
-if($commit -ne '2fb8f25b3f69f3a6cddd1d5ab8c98d748e6d22e9'){throw 'Checkout the pinned upstream commit 2fb8f25b3f69f3a6cddd1d5ab8c98d748e6d22e9 first.'}
+if($commit -ne '51e9d11cc81a02aeaa0c386ed2410289ccfb28f0'){throw 'Checkout the pinned upstream commit 51e9d11cc81a02aeaa0c386ed2410289ccfb28f0 first.'}
 $projectRoot=Split-Path $PSScriptRoot -Parent
-$integrationPatch=Join-Path $projectRoot 'patches/3fp-vsp-1.2.0.patch'
-$predecodePatch=Join-Path $projectRoot 'patches/3fp-vsp-sustained-predecode.patch'
-$jogPatch=Join-Path $projectRoot 'patches/3fp-vsp-av1-jog.patch'
-$playbackPatch=Join-Path $projectRoot 'patches/3fp-vsp-1.2.2.patch'
-$audioBufferPatch=Join-Path $projectRoot 'patches/3fp-vsp-1.2.2-audio-buffer.patch'
-$longAudioPatch=Join-Path $projectRoot 'patches/3fp-vsp-1.2.2-long-audio.patch'
-$ioPatch=Join-Path $projectRoot 'patches/3fp-io-pr77.patch'
+$integrationPatch=Join-Path $projectRoot 'patches/3fp-vsp-1.2.3.patch'
 $ErrorActionPreference='Continue'
-& git -C $NativeRoot apply --reverse --check $ioPatch 2>$null
-$ioApplied=$LASTEXITCODE -eq 0
-& git -C $NativeRoot apply --reverse --check $longAudioPatch 2>$null
-$longAudioApplied=$LASTEXITCODE -eq 0
-& git -C $NativeRoot apply --reverse --check $audioBufferPatch 2>$null
-$audioBufferApplied=$LASTEXITCODE -eq 0
-& git -C $NativeRoot apply --reverse --check $playbackPatch 2>$null
-$playbackApplied=$LASTEXITCODE -eq 0
-& git -C $NativeRoot apply --reverse --check $jogPatch 2>$null
-$jogApplied=$LASTEXITCODE -eq 0
-& git -C $NativeRoot apply --reverse --check $predecodePatch 2>$null
-$predecodeApplied=$LASTEXITCODE -eq 0
 & git -C $NativeRoot apply --reverse --check $integrationPatch 2>$null
 $integrationApplied=$LASTEXITCODE -eq 0
 $ErrorActionPreference='Stop'
-if(!$playbackApplied -and !$jogApplied -and !$predecodeApplied){
-    if(!$integrationApplied){
-        & git -C $NativeRoot apply $integrationPatch
-        if($LASTEXITCODE -ne 0){throw 'VSP upstream integration patch conflicts with the native checkout.'}
-    }
-    & git -C $NativeRoot apply $predecodePatch
-    if($LASTEXITCODE -ne 0){throw 'VSP sustained predecode patch conflicts with the native checkout.'}
-}
-if(!$playbackApplied -and !$jogApplied){
-    & git -C $NativeRoot apply $jogPatch
-    if($LASTEXITCODE -ne 0){throw 'VSP AV1 jog patch conflicts with the native checkout.'}
-}
-if(!$playbackApplied){
-    & git -C $NativeRoot apply $playbackPatch
-    if($LASTEXITCODE -ne 0){throw 'VSP 1.2.2 playback patch conflicts with the native checkout.'}
-}
-if(!$audioBufferApplied -and !$longAudioApplied){
-    & git -C $NativeRoot apply $audioBufferPatch
-    if($LASTEXITCODE -ne 0){throw 'VSP 1.2.2 audio buffer patch conflicts with the native checkout.'}
-}
-if(!$longAudioApplied){
-    & git -C $NativeRoot apply $longAudioPatch
-    if($LASTEXITCODE -ne 0){throw 'VSP 1.2.2 long audio patch conflicts with the native checkout.'}
-}
-if(!$ioApplied){
-    & git -C $NativeRoot apply $ioPatch
-    if($LASTEXITCODE -ne 0){throw '3FP upstream I/O patch conflicts with the native checkout.'}
+if(!$integrationApplied){
+    & git -C $NativeRoot apply $integrationPatch
+    if($LASTEXITCODE -ne 0){throw 'VSP upstream integration patch conflicts with the native checkout.'}
 }
 Copy-Item -LiteralPath (Join-Path $projectRoot 'src/backend/PlaybackScheduling.h') -Destination (Join-Path $NativeRoot 'FFF.Native/3FP/Core/PlaybackScheduling.h') -Force
 Copy-Item -LiteralPath (Join-Path $projectRoot 'src/backend/LocalMediaPath.h') -Destination (Join-Path $NativeRoot 'FFF.Native/3FP/Core/LocalMediaPath.h') -Force

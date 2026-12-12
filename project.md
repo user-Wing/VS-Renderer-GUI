@@ -170,7 +170,7 @@ Native 高风险集中于 `.deps/fff-vsp-120/FFF.Native/3FP/Core/PlayerSession.c
 
 ## 10. 当前状态
 
-当前源码版本 **1.2.2**。截图颜色入口为 `ScreenshotColor.h`、`DesktopCapture.cpp`、`ScreenshotPng.h` 和 `ImageHdrSurface.cpp`；视频源帧截图入口保持既有行为。WGC 编译需要 MSVC C++ 工具和 Windows SDK C++/WinRT（`tools/build-wgc.ps1`），运行仅依赖系统 Windows API；`VSR_BUILD_WGC_BRIDGE=OFF` 可仅构建 DXGI/传统回退。实际 HDR/ACM/DPI/多 GPU 覆盖需另行实机验收。
+当前源码版本 **1.2.3**。截图颜色入口为 `ScreenshotColor.h`、`DesktopCapture.cpp`、`ScreenshotPng.h` 和 `ImageHdrSurface.cpp`；视频源帧截图入口保持既有行为。WGC 编译需要 MSVC C++ 工具和 Windows SDK C++/WinRT（`tools/build-wgc.ps1`），运行仅依赖系统 Windows API；`VSR_BUILD_WGC_BRIDGE=OFF` 可仅构建 DXGI/传统回退。实际 HDR/ACM/DPI/多 GPU 覆盖需另行实机验收。
 
 本地 1.2.1 Full 已部署至 `dist/VS-GUI-Full/`，这是桌面 Renderer 和 Player 快捷方式使用的目录。公开教程、论坛发布、Cube 和 Explorer 缩略图的验收见 [版本测试台账](development/validation.md)。
 

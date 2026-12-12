@@ -1,4 +1,4 @@
-param([string]$TargetDirectory = 'build/photocraft110-target', [string]$SourceDirectory = '.deps/photocraft-vsp110')
+param([string]$TargetDirectory = 'build/photocraft123-target', [string]$SourceDirectory = '.deps/photocraft-123')
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $pin = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'photocraft-source.json') -Raw | ConvertFrom-Json
@@ -48,12 +48,14 @@ This component is not covered by PhotoCraft's MIT license.
 PhotoCraft itself is distributed under LICENSE-MIT; bundled fonts, icons and dictionary
 retain their respective licenses in this folder. No proprietary ArtCraft Marks are bundled.
 '@ | Set-Content -LiteralPath (Join-Path $payload 'RUNTIME-NOTICE.txt') -Encoding UTF8
-    foreach ($file in @('LICENSE-MIT','LICENSE-APACHE','NOTICE','ATTRIBUTION.md','assets/fonts/OFL-Inter.txt','assets/fonts/OFL-JetBrainsMono.txt','assets/icons/LICENSE-lucide.txt','assets/dict/LICENSE-SCOWL.txt','assets/app-icon/LICENSE.txt')) {
+    foreach ($file in @('LICENSE-MIT','LICENSE-APACHE','NOTICE','ATTRIBUTION.md','assets/fonts/OFL-Inter.txt','assets/fonts/OFL-JetBrainsMono.txt','assets/icons/LICENSE-lucide.txt','assets/icons/LICENSE-noun-magnetic-lasso.txt','assets/icons/LICENSE-symmetry-axes.txt','assets/dict/LICENSE-SCOWL.txt','assets/app-icon/LICENSE.txt')) {
         $destination = if ($file -eq 'assets/app-icon/LICENSE.txt') { 'LICENSE-app-icon.txt' } else { Split-Path $file -Leaf }
         Copy-Item -LiteralPath (Join-Path $source $file) -Destination (Join-Path $payload $destination) -Force
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'photocraft-source.json') -Destination $payload -Force
-    $size = (Get-ChildItem -LiteralPath $payload -File | Measure-Object Length -Sum).Sum
+    Copy-Item -LiteralPath (Join-Path $source 'licenses') -Destination $payload -Recurse -Force
+    Copy-Item -LiteralPath $patch -Destination $payload -Force
+    $size = (Get-ChildItem -LiteralPath $payload -Recurse -File | Measure-Object Length -Sum).Sum
     if ($size -gt $pin.maximumComponentBytes) { throw "PhotoCraft component exceeds its pinned size budget: $size bytes" }
     Write-Output "PhotoCraft runtime: $size bytes; Rust/Cargo and CLI are not runtime dependencies"
 } finally {

@@ -124,6 +124,24 @@ private:
 #include "PlayerTransportAcceptance.inc"
 #include "PlayerShortcutAcceptance.inc"
 private slots:
+    void muteVisibility() {
+        PlayerWindow player;
+        player.resize(1100,650);
+        player.show();
+        QTest::qWait(250);
+        for(int i=0;i<4;++i){
+            player.mute_->setChecked(i&1);
+            QTest::mouseMove(i>=2 ? static_cast<QWidget*>(player.mute_) : player.controls_);
+            QTest::qWait(100);
+            auto image=player.mute_->grab().toImage();
+            if(qEnvironmentVariableIsSet("VSR_MUTE_CAPTURE"))player.mute_->parentWidget()->grab().save(qEnvironmentVariable("VSR_MUTE_CAPTURE")+QString("/mute%1.png").arg(i));
+            int bright=0;
+            for(int y=4;y<image.height()-4;++y)
+                for(int x=4;x<image.width()-4;++x)
+                    if(qGray(image.pixel(x,y))>183)++bright;
+            QVERIFY(bright>10);
+        }
+    }
     void shortcutCatalogAndMigration(){checkShortcutCatalogAndMigration();}
     void frameClickBurst_data(){pausedTransport_data();}
     void frameClickBurst(){checkFrameClickBurst();}

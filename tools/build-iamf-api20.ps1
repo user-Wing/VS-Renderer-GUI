@@ -22,7 +22,7 @@ if((& git -C $oar rev-parse HEAD).Trim() -ne 'ca14b54381b6e8482a72dcc65c3adb17d6
 New-Item -ItemType Directory -Path $BuildDirectory -Force | Out-Null
 $BuildDirectory=(Resolve-Path -LiteralPath $BuildDirectory).Path
 $command=Join-Path $BuildDirectory 'build-iamf.cmd'
-$configure='"{0}" -S "{1}\code" -B "{2}" -G Ninja "-DCMAKE_MAKE_PROGRAM={3}" -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL -DIAMF_BUILD_SHARED_LIB=OFF -DIAMF_ENABLE_BINAURALIZER=ON -DIAMF_TEST_TOOL=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "-DFETCHCONTENT_SOURCE_DIR_EIGEN={4}" "-DFETCHCONTENT_SOURCE_DIR_PFFFT={5}"' -f $CMake,$SourceRoot,$BuildDirectory,$Ninja,$EigenRoot,$PffftRoot
+$configure='"{0}" -S "{1}\code" -B "{2}" -G Ninja "-DCMAKE_MAKE_PROGRAM={3}" -DCMAKE_BUILD_TYPE=Release -DCMAKE_Fortran_COMPILER=NOTFOUND -DBUILD_TESTING=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL -DIAMF_BUILD_SHARED_LIB=OFF -DIAMF_ENABLE_BINAURALIZER=ON -DIAMF_TEST_TOOL=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "-DFETCHCONTENT_SOURCE_DIR_EIGEN={4}" "-DFETCHCONTENT_SOURCE_DIR_PFFFT={5}"' -f $CMake,$SourceRoot,$BuildDirectory,$Ninja,$EigenRoot,$PffftRoot
 @('@echo off',('call "{0}" x64 >nul' -f $VcVars),'if errorlevel 1 exit /b 1',$configure,'if errorlevel 1 exit /b 1',('"{0}" --build "{1}" --target iamf --parallel 6' -f $CMake,$BuildDirectory)) | Set-Content -LiteralPath $command -Encoding Default
 & cmd.exe /d /c $command
 if($LASTEXITCODE -ne 0){throw 'libiamf/OBR build failed.'}

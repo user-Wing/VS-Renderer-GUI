@@ -88,7 +88,7 @@ private slots:
         pane.setImage(image);pane.setImageTransform({});toolbar.setSource(first);toolbar.setReady(true);button->click();QTRY_COMPARE(inspect().value("document").toObject().value("depth").toInt(),16);
         QVERIFY(call("ui.set",{{"tool","brush"}}).value("ok").toBool());
         const QJsonArray stroke{QJsonObject{{"kind","down"},{"x",80},{"y",90}},QJsonObject{{"kind","move"},{"x",140},{"y",100}},QJsonObject{{"kind","up"},{"x",140},{"y",100}}};
-        QVERIFY(call("ui.pointer",{{"events",stroke}}).value("ok").toBool());QVERIFY(inspect().value("document").toObject().value("canUndo").toBool());
+        QVERIFY(call("ui.pointer",{{"events",stroke}}).value("ok").toBool());QTRY_VERIFY(inspect().value("document").toObject().value("canUndo").toBool());
         QVERIFY(call("engine.execute",{{"command","type.create"},{"params",QJsonObject{{"x",20},{"y",50},{"text","VSP / PhotoCraft"},{"size",24},{"color","#ffffff"}}}}).value("ok").toBool());
         QVERIFY(call("app.save",{{"path","layers.psd"}}).value("ok").toBool());
         QVERIFY(call("ui.screenshot",{{"path","native-ui.png"}}).value("ok").toBool());QVERIFY(QFileInfo::exists(artifacts_.filePath("native-ui.png")));

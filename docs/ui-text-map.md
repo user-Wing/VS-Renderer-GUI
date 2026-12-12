@@ -51,7 +51,7 @@
 | VSR | 图像分析比对页 | [src/ui/AnalysisPage.cpp:39](../src/ui/AnalysisPage.cpp#L39) | `AnalysisPage::AnalysisPage` |
 | VSR | Agent 页面固定文字 | [src/ui/AgentPage.cpp:69](../src/ui/AgentPage.cpp#L69) | `AgentPage::AgentPage` |
 | VSP | 窗口标题、打开文件及状态消息 | [src/player/PlayerWindow.cpp:121](../src/player/PlayerWindow.cpp#L121) | `PlayerWindow::PlayerWindow` |
-| VSP | 底栏播放、音量、时间/帧号与提示 | [src/player/PlayerControls.cpp:23](../src/player/PlayerControls.cpp#L23) | `namespace vsr` |
+| VSP | 底栏播放、音量、时间/帧号与提示 | [src/player/PlayerControls.cpp](../src/player/PlayerControls.cpp) | 静音图标由 `volumeIcon` 直接渲染，深色底栏需检查静音、未静音及各自悬停时的对比度 |
 | VSP | 设置页（你正在手改的文件） | [src/player/PlayerSettings.cpp:128](../src/player/PlayerSettings.cpp#L128) | `void PlayerWindow::showSettings` |
 | VSP | 右键菜单名称与提示 | [src/player/PlayerMenus.cpp:75](../src/player/PlayerMenus.cpp#L75) | `void PlayerWindow::showContextMenu` |
 | VSP | 模型档位、补帧名称和算法徽标 | [src/player/PlayerProfiles.cpp:61](../src/player/PlayerProfiles.cpp#L61) | `QStringList PlayerWindow::qualityNames` |

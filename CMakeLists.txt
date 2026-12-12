@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(VSRenderer VERSION 1.2.2 LANGUAGES C CXX)
+project(VSRenderer VERSION 1.2.3 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -11,7 +11,7 @@ set_property(SOURCE src/app/MainWindow.cpp src/app/MainWindowTimeGroups.cpp test
     APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/app/RendererPage.ui")
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Widgets Network Concurrent)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Widgets Network Concurrent Svg)
 
 # Source frames and HDR side data use the same FFmpeg ABI as Native.
 set(VSR_FFMPEG_ROOT "${CMAKE_SOURCE_DIR}/.deps/fff-player/third_party/ffmpeg" CACHE PATH
@@ -426,7 +426,7 @@ if(BUILD_TESTING)
     target_compile_definitions(vsr_cap_workflow_tests PRIVATE VSR_VERSION="${PROJECT_VERSION}")
     target_link_libraries(vsr_cap_workflow_tests PRIVATE vsr_optional_runtime Qt6::Widgets Qt6::Test Qt6::Concurrent d3d11 dxgi d3dcompiler dwmapi advapi32 shell32 user32 vsr_jxl)
     add_test(NAME cap-workflow COMMAND vsr_cap_workflow_tests -o cap-workflow-results.txt,txt)
-    set(VSR_NATIVE_SOURCE_ROOT "${CMAKE_SOURCE_DIR}/.deps/fff-vsp-20261115" CACHE PATH
+    set(VSR_NATIVE_SOURCE_ROOT "${CMAKE_SOURCE_DIR}/.deps/fff-123" CACHE PATH
         "Patched Native source tree used by native regression tests")
     if(EXISTS "${VSR_NATIVE_SOURCE_ROOT}/FFF.Native/3FP/Core/AvifIlocShim.cpp")
         qt_add_executable(vsr_avif_iloc_tests tests/TestAvifIloc.cpp)
@@ -666,6 +666,12 @@ if(BUILD_TESTING)
             PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
     endif()
 endif()
+
+foreach(player VSPlayer VSPlayerLite vsr_player_tests vsr_player_lite_tests)
+    if(TARGET ${player})
+        target_link_libraries(${player} PRIVATE Qt6::Svg)
+    endif()
+endforeach()
 
 foreach(program VSRenderer VSPlayer VSPlayerLite vsr_graph_tests vsr_parameter_tests vsr_analysis_tests vsr_agent_integration_tests vsr_player_tests vsr_player_lite_tests)
     if(TARGET ${program})

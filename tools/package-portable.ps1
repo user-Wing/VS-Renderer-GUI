@@ -62,7 +62,7 @@ if (!(Test-Path $editor)) { $editor=Join-Path $payload 'runtime/photocraft' }
 $editorSize = (Get-ChildItem -LiteralPath $editor -File | Measure-Object Length -Sum).Sum
 $editorLimit = (Get-Content -LiteralPath (Join-Path $root 'tools/photocraft-source.json') -Raw | ConvertFrom-Json).maximumComponentBytes
 if ($editorSize -gt $editorLimit) { throw "PhotoCraft runtime exceeds its pinned size budget: $editorSize > $editorLimit bytes" }
-foreach ($name in @('README.md', 'project.md', 'changelog.md')) {
+foreach ($name in @('README.md', 'project.md', 'changelog.md', 'THIRD_PARTY_NOTICES.md')) {
     Copy-Item -LiteralPath (Join-Path $root $name) -Destination $payload -Force
 }
 Copy-Item -LiteralPath (Join-Path $root 'docs') -Destination $payload -Recurse -Force
@@ -71,6 +71,7 @@ New-Item -ItemType Directory -Path (Join-Path $payload 'licenses') -Force | Out-
 New-Item -ItemType Directory -Path (Join-Path $payload 'licenses/PawnIO-Modules') -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $root 'assets/pawnio/COPYING'),(Join-Path $root 'assets/pawnio/NOTICE.md') -Destination (Join-Path $payload 'licenses/PawnIO-Modules') -Force
 Get-ChildItem -LiteralPath (Join-Path $root 'third_party/runtime-notices') -File | Copy-Item -Destination (Join-Path $payload 'licenses') -Force
+Copy-Item -LiteralPath (Join-Path $root 'patches/photocraft-vsp-integration.patch') -Destination (Join-Path $payload 'licenses') -Force
 Copy-Item -LiteralPath (Join-Path $root 'third_party/image-zlib/LICENSE') -Destination (Join-Path $payload 'licenses/image-zlib-LICENSE.txt') -Force
 New-Item -ItemType Directory -Path (Join-Path $payload 'languages') -Force | Out-Null
 foreach ($name in @('zh_CN.json', 'en_US.json')) {
@@ -104,20 +105,9 @@ if ($Edition -eq 'Full') {
         & (Join-Path $PSScriptRoot 'stage-codecscope.ps1') -OutputDirectory $codecScope -CxxCompiler (Join-Path (Split-Path $Strip -Parent) 'g++.exe')
     }
 
-    # Installed 1.1.x updaters validate these paths before launching their own installer.
-    $legacyPaths = @{
-        'runtime/python/python.exe' = 'tools/vapoursynth/python.exe'
-        'runtime/tools/aria2-next.exe' = 'tools/aria2-next/aria2-next.exe'
-        'runtime/tools/7z.exe' = 'tools/7z/7z.exe'
-        'runtime/tools/7z.dll' = 'tools/7z/7z.dll'
-        'runtime/tools/apply-update.ps1' = 'tools/update/apply-update.ps1'
-        'languages/en_US.json' = 'config/languages/en_US.json'
-        'languages/zh_CN.json' = 'config/languages/zh_CN.json'
-    }
-    foreach ($path in $legacyPaths.Keys) {
-        $destination = Join-Path $payload $path
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
-        Copy-Item -LiteralPath (Join-Path $payload $legacyPaths[$path]) -Destination $destination -Force
+    if (Test-Path -LiteralPath (Join-Path $payload 'runtime')) { throw 'Unexpected legacy runtime directory' }
+    foreach ($path in @('tools/vapoursynth/python.exe','tools/aria2-next/aria2-next.exe','tools/7z/7z.exe','tools/7z/7z.dll','tools/update/apply-update.ps1','config/languages/en_US.json','config/languages/zh_CN.json')) {
+        if (!(Test-Path -LiteralPath (Join-Path $payload $path) -PathType Leaf)) { throw "Missing update dependency: $path" }
     }
 }
 @{schema=1;version=$version;platform='windows-x64';edition=$Edition} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $payload 'release.json') -Encoding UTF8

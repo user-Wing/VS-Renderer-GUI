@@ -1,61 +1,54 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index e01bcf175..79d582718 100644
+index 97757c6..1fb83c1 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -112,6 +112,11 @@ opt-level = 0
- lto = "thin"
- codegen-units = 1
- 
-+# Native VSP portable component: keep the size profile's pixel-crate overrides and unwinding.
+@@ -383,3 +383,7 @@ eframe = { git = "https://github.com/storytold/egui.git", rev = "c4550042e06a4bb
+ egui_demo_lib = { git = "https://github.com/storytold/egui.git", rev = "c4550042e06a4bb43b2c453464b21e247e295dff" }
+ egui_inspection = { git = "https://github.com/storytold/egui.git", rev = "c4550042e06a4bb43b2c453464b21e247e295dff" }
+ winit = { git = "https://github.com/storytold/winit.git", rev = "3fd7ae64762f82a73b78bd24f453f82c4291067d" }
++
 +[profile.vsp-release]
 +inherits = "wasm-release"
 +strip = "symbols"
-+
- # The browser build (apps/photocraft-web, `data-cargo-profile` in its index.html). Hosts cap the
- # size of a single file (Cloudflare Pages/Workers: 25 MiB), and the wasm is downloaded on every
- # visit, so this profile optimizes for size: fat LTO, opt-level "z" for PhotoCraft's own crates,
 diff --git a/apps/photocraft/src/main.rs b/apps/photocraft/src/main.rs
-index 41d2faede..d5f1f8754 100644
+index fd95a32..d3efe4e 100644
 --- a/apps/photocraft/src/main.rs
 +++ b/apps/photocraft/src/main.rs
-@@ -44,6 +44,8 @@ mod gpu_startup;
- #[cfg(target_os = "linux")]
- mod icon_theme;
+@@ -41,6 +41,8 @@ mod crash_guard;
+ mod cursor;
+ mod gpu_startup;
  mod launch_args;
 +#[cfg(windows)]
 +mod vsp_pipe;
+ mod launch_profile;
  #[cfg(target_os = "macos")]
- mod mac_menu;
- #[cfg(target_os = "macos")]
-@@ -361,7 +363,14 @@ fn main() -> eframe::Result {
-     // option, a missing or bad value, a bad PHOTOCRAFT_CONTROL_PORT: issues #701, #6429, #6431)
+ mod mac_window;
+@@ -525,6 +527,13 @@ fn main() -> eframe::Result {
+     // option, a missing or bad value, a bad PHOTOCRAFT_CONTROL_PORT for Stable: issues #701, #6429, #6431)
      // names the argument on standard error and exits 2, so a launcher sees the failure. Neither
      // panics when the stream is closed or a pipe (`photocraft --help | head -1`).
--    let launch = launch_args::parse(launch_args::command(), std::env::args_os().skip(1)).unwrap_or_else(|e| e.exit());
-+    let mut cli: Vec<_> = std::env::args_os().skip(1).collect();
++    let mut arguments = arguments;
 +    let mut vsp_pipe = None;
-+    if let Some(index) = cli.iter().take_while(|a| *a != "--").position(|a| a == "--vsp-pipe") {
-+        cli.remove(index);
-+        if index < cli.len() { vsp_pipe = Some(cli.remove(index).to_string_lossy().into_owned()); }
++    if let Some(index) = arguments.iter().take_while(|a| *a != "--").position(|a| a == "--vsp-pipe") {
++        arguments.remove(index);
++        if index < arguments.len() { vsp_pipe = Some(arguments.remove(index).to_string_lossy().into_owned()); }
 +    }
-+    if vsp_pipe.is_some() { cli.push("--new-instance".into()); }
-+    let launch = launch_args::parse(launch_args::command(), cli).unwrap_or_else(|e| e.exit());
++    if vsp_pipe.is_some() { arguments.push("--new-instance".into()); }
+     let launch = launch_args::parse(launch_args::command_for_profile(launch_profile::current().is_nightly()), arguments).unwrap_or_else(|e| e.exit());
      let launch_args::FileNames { openable: files, unreadable: unreadable_paths } = launch.file_names();
      let launch_args::LaunchArgs {
-         files: _,
-@@ -524,6 +533,9 @@ fn main() -> eframe::Result {
-             let session = Session::new();
-             PhotocraftApp::install_type_reset_hooks(&cc.egui_ctx);
-             let mut app = PhotocraftApp::new(session, services);
+@@ -864,6 +873,8 @@ fn main() -> eframe::Result {
+             if let Some(primary) = single_instance {
+                 app.services.os_events = Some(primary.connect(&cc.egui_ctx));
+             }
 +            #[cfg(windows)]
 +            if let Some(name) = vsp_pipe { app.services.os_events = Some(vsp_pipe::connect(name, &cc.egui_ctx)); }
-+
-             app.min_frame_ms = uncapped.then_some(1000.0 / 240.0);
-             app.integrated_titlebar = cfg!(target_os = "macos");
-             app.custom_titlebar = custom_titlebar;
+             // Where file drags and drops are (winit 0.30 doesn't say).
+             app.services.cursor_pos = cursor::service(cc);
+             // The physical primary button: it ends a floating document window's OS move by its title bar (#16415).
 diff --git a/apps/photocraft/src/vsp_pipe.rs b/apps/photocraft/src/vsp_pipe.rs
 new file mode 100644
-index 000000000..04f5a8d9f
+index 0000000..04f5a8d
 --- /dev/null
 +++ b/apps/photocraft/src/vsp_pipe.rs
 @@ -0,0 +1,46 @@
@@ -105,11 +98,11 @@ index 000000000..04f5a8d9f
 +        }
 +    }
 +}
-diff --git a/crates/engine/src/jobs.rs b/crates/engine/src/jobs.rs
-index 15ae84a29..d640df88b 100644
---- a/crates/engine/src/jobs.rs
-+++ b/crates/engine/src/jobs.rs
-@@ -1134,6 +1134,44 @@ impl Session {
+diff --git a/crates/engine-core/src/jobs.rs b/crates/engine-core/src/jobs.rs
+index 812b56d..6f7b698 100644
+--- a/crates/engine-core/src/jobs.rs
++++ b/crates/engine-core/src/jobs.rs
+@@ -1307,6 +1307,44 @@ impl Session {
              move |ctx| {
                  let _test_memory = test_memory_scope.enter();
                  ctx.progress(0.0, "Reading");
@@ -155,21 +148,21 @@ index 15ae84a29..d640df88b 100644
                  // An in-memory source's identity is its shared buffer, known before decoding. A
                  // path's identity can only come from the handle the verified import opens, so
 diff --git a/crates/io/src/lib.rs b/crates/io/src/lib.rs
-index fe85d88ce..6b7fd7944 100644
+index a0d3b95..0f5167c 100644
 --- a/crates/io/src/lib.rs
 +++ b/crates/io/src/lib.rs
-@@ -86,6 +86,8 @@ pub mod vector_map;
- pub mod vector_preview;
- mod xcf;
- pub mod xml;
+@@ -88,6 +88,8 @@ mod text_import;
+ pub mod text_styles_map;
+ pub mod tiff_layers;
+ pub mod vector_map;
 +#[cfg(not(target_arch = "wasm32"))]
 +pub mod vsp_image;
+ pub mod vector_preview;
+ mod xcf;
  
- pub use export_estimate::estimate_export_bytes;
- use photocraft_codecs::{CodecError, EncodeOptions};
 diff --git a/crates/io/src/vsp_image.rs b/crates/io/src/vsp_image.rs
 new file mode 100644
-index 000000000..475ded3b3
+index 0000000..475ded3
 --- /dev/null
 +++ b/crates/io/src/vsp_image.rs
 @@ -0,0 +1,96 @@
@@ -270,10 +263,10 @@ index 000000000..475ded3b3
 +    }
 +}
 diff --git a/crates/ui-egui/src/file_open/tests.rs b/crates/ui-egui/src/file_open/tests.rs
-index 037cdda10..e2e672cc0 100644
+index f9c8a98..61e6618 100644
 --- a/crates/ui-egui/src/file_open/tests.rs
 +++ b/crates/ui-egui/src/file_open/tests.rs
-@@ -344,6 +344,11 @@ fn os_open_events_open_files_with_paths() {
+@@ -505,6 +505,11 @@ fn os_open_events_open_files_with_paths() {
      // Drained: a second poll opens nothing more.
      app.drain_os_events(&ctx);
      assert_eq!(app.session.documents().len(), 2);
@@ -286,14 +279,14 @@ index 037cdda10..e2e672cc0 100644
  }
  
 diff --git a/crates/ui-egui/src/jobs_ui.rs b/crates/ui-egui/src/jobs_ui.rs
-index 66ac7a8c4..d46d9436e 100644
+index dad5764..ddc0cc5 100644
 --- a/crates/ui-egui/src/jobs_ui.rs
 +++ b/crates/ui-egui/src/jobs_ui.rs
-@@ -270,6 +270,7 @@ pub fn start_open(
+@@ -305,6 +305,7 @@ pub fn start_open(
      slot: Option<usize>,
      order: Option<OpenOrder>,
  ) -> Result<(), String> {
 +    let path = path.filter(|p| !p.ends_with(".vspimage"));
-     let name = &app.open_name(name);
-     match app.session.start_open_for_user_with_background(name, source, app.background_jobs).map_err(|e| e.to_string())? {
-         // Inline (wasm, or background jobs off): finish now, like a background open that ended at
+     let source_name = name;
+     let name = &app.open_name(source_name);
+     let error_source = (path.is_none() && name.as_str() != source_name).then(|| source_name.to_string());
