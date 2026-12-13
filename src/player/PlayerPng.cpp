@@ -1,3 +1,4 @@
+#include "player/PlayerFfmpeg.h"
 #include "runtime/OptionalRuntime.h"
 #include "player/PlayerPng.h"
 #include "image/ImageJxl.h"
@@ -45,8 +46,8 @@ QString writeScreenshot(const QString &path,const QImage &input,QJsonObject meta
     // its existing AWJ encoder, without embedding another 40 MB tool in Lite.
     QTemporaryDir temporary;if(!temporary.isValid())return QStringLiteral("Cannot create AVIF temporary directory");
     const auto staged=temporary.filePath("input.png"),encoded=temporary.filePath("result.avif");
-    const QDir app(QCoreApplication::applicationDirPath());QProcess process;process.setProcessChannelMode(QProcess::MergedChannels);
-    const auto awj=optionalRuntimeExecutable("awj","AWJ.com");
+    QProcess process;process.setProcessChannelMode(QProcess::MergedChannels);
+    const auto awj=qEnvironmentVariableIsSet("VSR_SINGLE_PLAYER_PATH") ? QString() : optionalRuntimeExecutable("awj","AWJ.com");
     auto plan=screenshot::exportPlan(image);
     if(!plan.cicpPrimaries || !plan.cicpTransfer){image=image.convertedToColorSpace(QColorSpace::SRgb,QImage::Format_RGBA64);plan=screenshot::exportPlan(image);}
     const auto primaries=QString::number(plan.cicpPrimaries),transfer=QString::number(plan.cicpTransfer);
@@ -54,9 +55,8 @@ QString writeScreenshot(const QString &path,const QImage &input,QJsonObject meta
     const auto stagedError=screenshot::writePng(staged,image,plan,true);if(!stagedError.isEmpty())return stagedError;
     if(QFileInfo::exists(awj))process.start(awj,{"-i",staged,"-o",temporary.path(),"--format","avif","--template","result","--quality","70","--avif-encoder","aom","--chroma","444","--bit-depth",hdr?"12":"10","--speed","6","--color-primaries",primaries,"--transfer-characteristics",transfer,"--matrix-coefficients",QString::number(plan.yuvMatrix),"--color-range","1","--keep-metadata","--no-summary","--no-log"});
     else {
-        const auto bundled=app.filePath("ffmpeg.exe");
         const auto filter=QString("scale=out_color_matrix=%1:out_range=full,setparams=color_primaries=%2:color_trc=%3:colorspace=%4:range=full").arg(plan.yuvMatrix==9?"bt2020":"bt709",primaries,transfer,QString::number(plan.yuvMatrix));
-        process.start(QFileInfo::exists(bundled)?bundled:QStringLiteral("ffmpeg.exe"),{"-v","error","-i",staged,"-frames:v","1","-vf",filter,"-c:v","libaom-av1","-still-picture","1","-crf","19","-cpu-used","6","-pix_fmt",hdr?"yuv444p12le":"yuv444p10le","-color_primaries",primaries,"-color_trc",transfer,"-colorspace",QString::number(plan.yuvMatrix),"-color_range","pc","-y",encoded});
+        process.start(playerFfmpeg(),{"-v","error","-i",staged,"-frames:v","1","-vf",filter,"-c:v","libaom-av1","-still-picture","1","-crf","19","-cpu-used","6","-pix_fmt",hdr?"yuv444p12le":"yuv444p10le","-color_primaries",primaries,"-color_trc",transfer,"-colorspace",QString::number(plan.yuvMatrix),"-color_range","pc","-y",encoded});
     }
     if(!process.waitForStarted())return QStringLiteral("AVIF requires AWJ or FFmpeg with libaom-av1: ")+process.errorString();
     while(!process.waitForFinished(100))if(QThread::currentThread()->isInterruptionRequested()){process.kill();process.waitForFinished();return QStringLiteral("Screenshot canceled");}

@@ -24,6 +24,7 @@
 #include <qt_windows.h>
 #include "player/PlayerStandbyWin.h"
 #include <psapi.h>
+#include <dwmapi.h>
 #include <array>
 #include <cstring>
 #include <string>
@@ -70,8 +71,26 @@ void prefetchPlaybackLibraries(std::stop_token stop, bool standby = false) {
 
 void showPlayer(vsr::PlayerWindow &window, const QStringList &arguments, bool warmed = false) {
     if (warmed) window.resumeStandby();
+#ifndef VSR_LITE_PLAYER
+    // Present the prepared idle window only after Qt has painted its native children.
+    const BOOL cloak = TRUE;
+    const bool idle = warmed && arguments.size() == 1 &&
+        SUCCEEDED(DwmSetWindowAttribute(reinterpret_cast<HWND>(window.winId()), DWMWA_CLOAK, &cloak, sizeof(cloak)));
+#endif
     window.show();
+#ifndef VSR_LITE_PLAYER
+    if (idle) {
+        QTimer::singleShot(0, &window, [&window] {
+            const auto hwnd = reinterpret_cast<HWND>(window.winId());
+            RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+            const BOOL cloak = FALSE;
+            DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &cloak, sizeof(cloak));
+            window.activateWindow();
+        });
+    } else if (warmed) window.activateWindow();
+#else
     if (warmed) window.activateWindow();
+#endif
 #ifdef VSR_LITE_PLAYER
     auto *updater = new vsr::SinglePlayerUpdater(&window);
     QTimer::singleShot(5000, &window, [updater]{ updater->check(); });

@@ -392,6 +392,7 @@ bool PlayerWindow::openFile(const QString &input) {
     imageMode_=image;audioMode_=!image && playerAudioExtensions().contains(suffix);audioMetadataLoaded_=false;audioMetadata_={};setProperty("audioOnly",audioMode_);setProperty("lyricCount",0);lyricLabel_->clear();lyricLabel_->hide();pane_->setImage({});pane_->adoptView(1,0,0);resetZoom_->hide();
     minimalMode_=audioMode_ || (!isFullScreen() && width()<500);updateMinimalControls();
     imageTools_->setSource(image?QFileInfo(path).absoluteFilePath():QString());
+    layoutChrome();
     for(auto *control:QList<QWidget *>{timeline_,play_,time_,frame_,rate_})control->setEnabled(!image || control==play_ && imagePages_>1);
     loopIn_=loopOut_=-1;loopEnabled_=false;
     lav_.reset(); clock_->pause(); playing_ = false; autoPlay_ = settings_->value("basic/autoplay",true).toBool(); ready_ = pending_ = seekPending_ = rateApplied_ = false;

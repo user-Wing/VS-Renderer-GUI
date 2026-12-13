@@ -327,8 +327,16 @@ private slots:
     void ffmpegImageExportDepthAndResize(){
         QTemporaryDir dir;ImageOutput output;output.source=dir.filePath("source.png");output.image=QImage(32,24,QImage::Format_RGBA64);output.image.fill(QColor(80,140,210,180));QVERIFY(output.image.save(output.source));output.size=QSize(48,36);
         for(const auto &algorithm:QStringList{"hlsl:jinc","lanczos3"})for(int bits:{8,16}){output.resizeAlgorithm=algorithm;output.format="png";output.bitDepth=QString::number(bits);output.destination=dir.filePath(QString("%1-%2.png").arg(algorithm.startsWith("hlsl")?"hlsl":"ffmpeg").arg(bits));const auto error=PlayerImageTools::writeOutput(output);QVERIFY2(error.isEmpty(),qPrintable(error));QFile file(output.destination);QVERIFY(file.open(QIODevice::ReadOnly));QCOMPARE(int(uchar(file.read(25)[24])),bits);QCOMPARE(QImage(output.destination).size(),output.size);}
+        output.visualQuality=true;output.quality=96;output.bitDepth="auto";
+        for(const auto &format:QStringList{"webp","avif","jpgli","jxl"}){
+            output.format=format;
+            output.destination=dir.filePath("searched."+(format=="jpgli"?QString("jpg"):format));
+            QCOMPARE(PlayerImageTools::writeOutput(output),QString());
+            QVERIFY(QFileInfo(output.destination).size()>0);
+        }
+        output.visualQuality=false;
         output.format="jxl";output.bitDepth="12";output.destination=dir.filePath("twelve.jxl");QCOMPARE(PlayerImageTools::writeOutput(output),QString());QString error;const auto decoded=readJxl(output.destination,&error);QVERIFY2(!decoded.isNull(),qPrintable(error));QCOMPARE(decoded.text("sourceBitDepth"),"12");
-        PlayerWindow player;player.show();QVERIFY(player.openFile(output.source));QTRY_VERIFY(!player.pane_->image().isNull());auto *tools=player.findChild<PlayerImageTools*>();tools->findChild<QToolButton*>("imageTool_convert")->click();auto *mode=player.findChild<QComboBox*>("imageConvertMode");QVERIFY(mode);QCOMPARE(mode->count(),1);QVERIFY(!mode->isEnabled());QVERIFY(!player.findChild<QComboBox*>("imageConvertShader"));mode->window()->close();
+        PlayerWindow player;player.show();QVERIFY(player.openFile(output.source));QTRY_VERIFY(!player.pane_->image().isNull());auto *tools=player.findChild<PlayerImageTools*>();tools->findChild<QToolButton*>("imageTool_convert")->click();auto *mode=player.findChild<QComboBox*>("imageConvertMode");QVERIFY(mode);QCOMPARE(mode->count(),2);QVERIFY(mode->isEnabled());QVERIFY(!player.findChild<QComboBox*>("imageConvertShader"));mode->window()->close();
     }
     void hlslImageResampling(){
         ThreeFpApi api;QVERIFY(api.available());QImage image(17,11,QImage::Format_RGBA32FPx4);image.setColorSpace(QColorSpace::SRgbLinear);for(int y=0;y<image.height();++y){auto *p=reinterpret_cast<float*>(image.scanLine(y));for(int x=0;x<image.width();++x){p[x*4]=2.5f;p[x*4+1]=.25f;p[x*4+2]=.75f;p[x*4+3]=.5f;}}

@@ -237,7 +237,8 @@ void PlayerWindow::layoutChrome() {
     auto *layout=qobject_cast<QVBoxLayout *>(centralWidget()->layout());
     if(overlay!=overlayChrome_){overlayChrome_=overlay;if(overlay){layout->removeWidget(videoSplit_);layout->removeWidget(controls_);layout->removeWidget(imageTools_);controls_->setWindowFlags(Qt::Tool|Qt::FramelessWindowHint);controls_->setAttribute(Qt::WA_TranslucentBackground);}
         else {controls_->setWindowFlags(Qt::Widget);layout->insertWidget(0,imageTools_);layout->addWidget(videoSplit_,1);layout->addWidget(controls_);}}
-    if(overlay){const int h=controls_->sizeHint().height();controlsTop_=centralWidget()->height()-h-2;videoSplit_->setGeometry(centralWidget()->rect().adjusted(0,0,0,isFullScreen()?0:-h-2));QRect bar(centralWidget()->mapToGlobal(QPoint(0,controlsTop_)),QSize(centralWidget()->width(),h));
+    if(overlay){const int h=controls_->sizeHint().height();controlsTop_=centralWidget()->height()-h-2;const int top=imageTools_->isHidden()?0:imageTools_->height();
+        videoSplit_->setGeometry(centralWidget()->rect().adjusted(0,top,0,isFullScreen()?0:-h-2));QRect bar(centralWidget()->mapToGlobal(QPoint(0,controlsTop_)),QSize(centralWidget()->width(),h));
         if(settings_->value("experimental/oversize",false).toBool()){
             const auto available=screen()->availableGeometry();
             if (bar.bottom()>available.bottom()) bar.moveBottom(available.bottom());
@@ -258,13 +259,17 @@ void PlayerWindow::updateChrome() {
     if(infoVisible_ && !imageMode_ && !(discMenu_ && discMenu_->active()) && settings_->value("info/audioDetailed",false).toBool())for(const auto &value:media_.value("streams").toArray()){const auto audio=value.toObject();if(audio.value("type").toString()=="audio" && audio.value("index").toInt()==clock_->snapshot().selectedAudioStream){updateAudioInfo(audio,clock_->snapshot().audioBitRate);break;}}
     if(playlistPanel_->isWindow()) {
         const int bottom=centralWidget()->height()-controls_->sizeHint().height();
+        POINT cursor{}; GetCursorPos(&cursor);
+        const HWND hovered=GetAncestor(WindowFromPoint(cursor),GA_ROOT);
+        const bool overPlayer=hovered==reinterpret_cast<HWND>(winId()) ||
+            (playlistPanel_->isVisible() && hovered==reinterpret_cast<HWND>(playlistPanel_->winId()));
         const int panelTop=isFullScreen()?fullscreenTitle_->sizeHint().height():0;
         const int panelWidth=qMin(playlistWidth_,centralWidget()->width()/2);
         if(!inside || pos.x()<centralWidget()->width()-panelWidth-12)playlistDismissed_=false;
         const bool audioDetail=infoVisible_ && settings_->value("info/audioDetailed",false).toBool() && audioInfo_->isVisible();
         if(playlistHidden_ || (audioDetail && !playlistPinned_))playlistPanel_->hide();
-        else if(playlistPinned_ || (!playlistDismissed_ && inside && activePlayer && pos.x()>=centralWidget()->width()-panelWidth && pos.y()>=panelTop && pos.y()<bottom)) {playlistPanel_->show();playlistPanel_->raise();}
-        else if(!playlistPinned_ && playlistPanel_->isVisible() && (!inside || pos.x()<centralWidget()->width()-panelWidth-12 || pos.y()<panelTop || pos.y()>=bottom))playlistPanel_->hide();
+        else if(playlistPinned_ || (!playlistDismissed_ && inside && overPlayer && pos.x()>=centralWidget()->width()-panelWidth && pos.y()>=panelTop && pos.y()<bottom)) {playlistPanel_->show();playlistPanel_->raise();}
+        else if(!playlistPinned_ && playlistPanel_->isVisible() && (!overPlayer || !inside || pos.x()<centralWidget()->width()-panelWidth-12 || pos.y()<panelTop || pos.y()>=bottom))playlistPanel_->hide();
     }
     controls_->raise();
     if(!isFullScreen()){controls_->show();fullscreenTitle_->hide();layoutInfoPanels();return;}

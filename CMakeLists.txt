@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(VSRenderer VERSION 1.2.3 LANGUAGES C CXX)
+project(VSRenderer VERSION 1.2.4 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -343,7 +343,7 @@ include(tools/photocraft-runtime.cmake)
 target_link_libraries(VSPlayer PRIVATE avif vsr_image_decoder vsr_image_core vsr_bluray)
 
 target_include_directories(VSPlayer PRIVATE src third_party/vapoursynth/include)
-target_link_libraries(VSPlayer PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network ole32 oleaut32 strmiids uuid dxgi psapi pdh gdi32 shell32)
+target_link_libraries(VSPlayer PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network ole32 oleaut32 strmiids uuid dxgi psapi pdh gdi32 shell32 dwmapi)
 target_compile_definitions(VSPlayer PRIVATE VSR_VERSION="${PROJECT_VERSION}")
 
 if(NOT EXISTS "${CMAKE_CURRENT_BINARY_DIR}/shaders/mpv-shaders.7z")

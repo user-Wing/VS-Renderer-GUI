@@ -1182,6 +1182,17 @@ void nguHlslPlaybackAcceptance() {
         auto *folder=player.playlist_->topLevelItem(0);QVERIFY(folder->data(0,Qt::UserRole+1).toBool());folder->setExpanded(true);QTRY_COMPARE(folder->childCount(),2);folder->child(0)->setExpanded(true);QTRY_COMPARE(folder->child(0)->childCount(),1);
         player.nextFile(1);QTRY_VERIFY(player.ready_);QCOMPARE(player.source_,dir.filePath("child/b.png"));QCOMPARE(player.playlistDirectory_,dir.path());player.nextFile(1);QTRY_VERIFY(player.ready_);player.nextFile(1);QTRY_VERIFY(player.ready_);QCOMPARE(player.source_,dir.filePath("a.png"));QVERIFY(player.findChild<QLabel *>("playerImageWrapNotice")->isVisible());QCOMPARE(player.files_.size(),3);
     }
+    void coveredPlayerDoesNotOpenPlaylist() {
+        PlayerWindow player;player.show();player.activateWindow();QTRY_VERIFY(player.isActiveWindow());
+        player.setPlaylistPinned(false);
+        const auto spot=player.centralWidget()->mapToGlobal(QPoint(player.centralWidget()->width()-24,100));
+        QWidget cover(nullptr,Qt::Tool|Qt::FramelessWindowHint|Qt::WindowDoesNotAcceptFocus|Qt::WindowStaysOnTopHint);
+        cover.setAttribute(Qt::WA_ShowWithoutActivating);
+        cover.setGeometry(QRect(spot-QPoint(40,40),QSize(80,80)));cover.show();
+        QCursor::setPos(spot);QTest::qWait(200);player.updateChrome();
+        QVERIFY(player.isActiveWindow());QVERIFY(!player.playlistPanel_->isVisible());
+        cover.hide();QTRY_VERIFY(player.playlistPanel_->isVisible());
+    }
     void bottomControlsDoNotOpenPlaylist() {
         PlayerWindow player;player.show();player.activateWindow();QTRY_VERIFY(player.isActiveWindow());player.setPlaylistPinned(false);
         const auto bottom=player.controls_->mapToGlobal(QPoint(player.controls_->width()-8,player.controls_->height()/2));QCursor::setPos(bottom);QTest::qWait(150);player.updateChrome();QVERIFY(!player.playlistPanel_->isVisible());
@@ -1655,6 +1666,7 @@ if(qEnvironmentVariableIntValue("VSR_PERF_INPUT_DIVISOR")==2 || gpuThreads>0){QV
     void imageToolsViewAndDialogs() {
         QTemporaryDir directory;QImage image(120,80,QImage::Format_RGB32);for(int y=0;y<80;++y)for(int x=0;x<120;++x)image.setPixelColor(x,y,y<40?(x<60?Qt::red:Qt::green):(x<60?Qt::blue:Qt::yellow));const auto source=directory.filePath("工具测试.png");QVERIFY(image.save(source));
         PlayerWindow player;player.show();auto *pane=player.findChild<PreviewPane *>();auto *tools=player.findChild<PlayerImageTools *>();QVERIFY(tools);QVERIFY(!tools->isVisible());QVERIFY(player.openFile(source));QTRY_VERIFY(!pane->image().isNull());QVERIFY(tools->isVisible());
+        QVERIFY(pane->mapToGlobal(QPoint()).y()>=tools->mapToGlobal(QPoint()).y()+tools->height());
         const QStringList names{"edit","rotateLeft","rotateRight","mirror","recycle","wallpaper","convert"};int previous=-1;
         for(const auto &name:names){auto *button=tools->findChild<QToolButton *>("imageTool_"+name);QVERIFY(button);QVERIFY(!button->icon().isNull());QVERIFY(!button->toolTip().isEmpty());QCOMPARE(button->toolButtonStyle(),Qt::ToolButtonIconOnly);QVERIFY(button->x()>previous);previous=button->x();QVERIFY(button->isEnabled());}
         const auto *pixels=pane->image().constBits();tools->findChild<QToolButton *>("imageTool_rotateRight")->click();QCOMPARE(pane->imageDisplaySize(),QSize(80,120));QCOMPARE(pane->image().constBits(),pixels);
@@ -1662,7 +1674,20 @@ if(qEnvironmentVariableIntValue("VSR_PERF_INPUT_DIVISOR")==2 || gpuThreads>0){QV
         QCOMPARE(corner(.25,.25),QColor(Qt::blue));QCOMPARE(corner(.75,.25),QColor(Qt::red));QCOMPARE(corner(.25,.75),QColor(Qt::yellow));QCOMPARE(corner(.75,.75),QColor(Qt::green));
         pane->adoptView(10000,1,1);QCOMPARE(pane->surface()->grab().toImage().pixelColor(pane->surface()->width()*pane->devicePixelRatioF()/2,pane->surface()->height()*pane->devicePixelRatioF()/2),QColor(Qt::blue));pane->adoptView(1,0,0);
         tools->findChild<QToolButton *>("imageTool_rotateLeft")->click();QVERIFY(pane->imageTransform().isIdentity());tools->findChild<QToolButton *>("imageTool_mirror")->click();QCOMPARE(pane->imageDisplaySize(),image.size());QCOMPARE(pane->image().constBits(),pixels);
-        tools->findChild<QToolButton *>("imageTool_convert")->click();auto *format=player.findChild<QComboBox *>("imageConvertFormat");auto *mode=player.findChild<QComboBox *>("imageConvertMode");QVERIFY(format);QCOMPARE(format->count(),5);QCOMPARE(mode->count(),2);format->setCurrentIndex(format->findData("png"));QVERIFY(!mode->isEnabled());QCOMPARE(player.findChild<QSpinBox *>("imageConvertQuality")->value(),100);format->window()->grab().save("build/image-tools-convert.png");format->window()->close();
+        tools->findChild<QToolButton *>("imageTool_convert")->click();auto *format=player.findChild<QComboBox *>("imageConvertFormat");auto *mode=player.findChild<QComboBox *>("imageConvertMode");QVERIFY(format);QCOMPARE(format->count(),5);QCOMPARE(mode->count(),2);
+        auto *shader=player.findChild<QComboBox *>("imageConvertShader");
+        auto *algo=player.findChild<QComboBox *>("imageConvertResample");
+        auto *save=player.findChild<QPushButton *>("imageSave");
+        QVERIFY(shader && algo && save);QVERIFY(shader->isHidden());
+        player.findChild<QCheckBox *>("imageConvertResize")->setChecked(true);
+        algo->setCurrentIndex(algo->findData("glsl"));
+        shader->setCurrentIndex(shader->findData("OpenNGU-AA-Medium-BestMatch-2x-SDR.glsl"));
+        player.findChild<QSpinBox *>("imageConvertWidth")->setValue(60);
+        QTRY_VERIFY(shader->isVisible());QVERIFY(!save->isEnabled());
+        QTest::qWait(100);QVERIFY(shader->y()>algo->y());
+        format->window()->grab().save("build/image-tools-openngu.png");
+        player.findChild<QSpinBox *>("imageConvertWidth")->setValue(240);QVERIFY(save->isEnabled());
+        format->setCurrentIndex(format->findData("png"));QVERIFY(!mode->isEnabled());QCOMPARE(player.findChild<QSpinBox *>("imageConvertQuality")->value(),100);format->window()->grab().save("build/image-tools-convert.png");format->window()->close();
         player.grab().save("build/image-tools-toolbar.png");
     }
     void imageToolsExportTransforms() {

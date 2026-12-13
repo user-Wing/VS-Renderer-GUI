@@ -1,3 +1,4 @@
+#include "player/PlayerFfmpeg.h"
 #include "player/PlayerImage.h"
 #include "image/RawFormats.h"
 #include <QLibrary>
@@ -228,7 +229,6 @@ void PlayerImage::open(const QString &path) {
             // FFmpeg provides additional still-image codecs absent from Qt's plugins.
             if(image.isNull() && suffix!="avif" && temporary.isValid()) {
                 decoded=temporary.filePath("image.png");QProcess process;
-                const auto bundled=QDir(runtime).filePath("ffmpeg.exe");
                 QStringList args{"-v","error","-nostdin"};
                 HeifGrid grid;
                 if (suffix == "heic" || suffix == "heif") {
@@ -246,7 +246,7 @@ void PlayerImage::open(const QString &path) {
                 if (!grid.filter.isEmpty()) args << "-filter_complex_threads" << "2" << "-filter_complex" << grid.filter
                     << "-map" << "[still]" << "-pix_fmt" << "rgb48be";
                 args << "-frames:v" << "1" << "-y" << decoded;
-                process.start(QFileInfo::exists(bundled)?bundled:QStringLiteral("ffmpeg.exe"), args);
+                process.start(playerFfmpeg(), args);
                 if(process.waitForStarted()) {
                     while(!process.waitForFinished(100))if(generation!=generation_){process.kill();process.waitForFinished();return;}
                     QImageReader fallback(decoded);fallback.setAutoTransform(true);image=fallback.read();
