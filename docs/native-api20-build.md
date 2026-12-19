@@ -4,9 +4,24 @@ Qt构建新原生VS源时，用 `cmake -S . -B build/mingw-release -DVSR_FFMPEG_
 
 2026-11-14 色彩续修沿用固定248cb9b及更新的汇总补丁，标准脚本额外复制`FrameColorMetadata.h`；通用/SDR字节码必须完整重生成。外部帧v2为240字节，v1的112字节前缀保留，通过可选查询协商版本。GUI同时构建`vsr-source.dll`，Full部署不可遗漏；验证与限制见 [色彩修复](../development/color-fix-20261114.md)。
 
-## 1.2.3 当前基线
+## 1.2.4 当前基线
 
-3FP 固定 [51e9d11](https://github.com/Lake1059/FFF_Project/commit/51e9d11cc81a02aeaa0c386ed2410289ccfb28f0)。在独立检出上运行 `tools/build-native-api20.ps1`，只应用 `patches/3fp-vsp-1.2.3.patch`，脚本会复制 VSP 共用头文件并重新生成着色器。上游独立播放器附带的 DLL 缺少外部帧提交与缩放接口，不能直接替换。依赖目录须含 ffmpeg、vcpkg_installed 和 libraw，IAMF 由 `tools/build-iamf-api20.ps1` 准备。
+在独立的 [FFF_Project](https://github.com/Lake1059/FFF_Project) 检出中合并三个固定提交。保留 #83 源码，VSP/VSR 禁用声航，不复制授权音频模块或 HRTF 资产。#84 提供的工具不进入播放器。
+
+```powershell
+git fetch origin main refs/pull/82/head refs/pull/83/head refs/pull/84/head
+git switch --detach 9e4fb1910303c5f137d034c4100abbb1352cef8f
+git merge --no-ff --no-edit 0139313c2fcc86356cdf5d8ee2d9dfd15139479a
+git merge --no-ff --no-edit 2c03206a2441cbf0aba3b413dcf4b1eca56c25eb
+git merge --no-ff --no-edit ec892d00546dce8903448ec9af58a6479c553998
+git rev-parse 'HEAD^{tree}'
+```
+
+应得到 `bf9651bb2b21070332b409bafb0266e91dd4aa5c`。在本库运行 `tools/build-native-api20.ps1`，它校验合并树并应用 `patches/3fp-vsp-1.2.4.patch`。沿用 1.2.3 的 ffmpeg、vcpkg_installed 与 libraw 目录，使用带 `AVStreamGroup::nb_streams` 的 FFmpeg 63 和 bluray-3.dll。IAMF 需按下文重建。构建命令示例见下文，原版 FFF.Native.dll 缺少 VSP 外部帧和着色器接口。
+
+要包含 MoeSR 矩阵路径，先将 `VSP_LINALG_DXC` 指向 Microsoft.Direct3D.DXC 1.10.2611.19 的 x64 dxc.exe，将 `VSP_LINALG_SDK` 指向 Microsoft.Direct3D.D3D12 1.621.0 的 `build/native`。`tools/build-vsp-linalg.py` 验证内置权重和包的 SHA-256，生成 SM 6.10 内核。将输出的 `D3D12/D3D12Core.dll` 保留在程序目录下。省略这两个变量时仍可构建常规内核。
+
+通过设置页启用，检查运行日志中的 `[LinAlg]` 设备、矩阵能力与已完成围栏。适配器必须支持 Wave32 和原生 FP16 乘加、FP32 累积。HLSL 阶段继续使用 D3D11 共享画面，Anime4K 不启用矩阵计算。
 
 ## 1.2.2 历史基线
 
@@ -129,12 +144,12 @@ Anime4K 的提前返回分支也必须先清空目标背景，否则缩小视频
 
 ## IAMF/OBR
 
-先取得以下固定源，初始化 libiamf 的 OAR 子模块。不要下载 libiamf 仓库的媒体测试集合；可用 sparse checkout 仅取 `code/`、`LICENSE`、`.gitmodules`。
+先取得以下固定源，初始化 libiamf 的 OAR 子模块。在 libiamf 根目录执行 `git apply <FFF_Project>/tools/libiamf-3fp.patch`，准备 `code/dep_codecs/include` 和 `lib` 中的 FLAC、Opus、FDK-AAC 开发文件。不要下载 libiamf 仓库的媒体测试集合；可用 sparse checkout 仅取 `code/`、`LICENSE`、`.gitmodules`。
 
 | 组件 | 固定源 |
 | --- | --- |
-| libiamf | [AOMediaCodec/libiamf](https://github.com/AOMediaCodec/libiamf/tree/b276f4371a8ae4f370a656e914f7b07e4cd5a2fa)，`b276f4371a8ae4f370a656e914f7b07e4cd5a2fa` |
-| OAR/OBR | libiamf 的 `code/dep_external/src/oar` 子模块，`ca14b54381b6e8482a72dcc65c3adb17d6751db0` |
+| libiamf | [AOMediaCodec/libiamf](https://github.com/AOMediaCodec/libiamf/tree/67eaf127c78e4ca02f84c187a1511e731a459ad4)，`67eaf127c78e4ca02f84c187a1511e731a459ad4` |
+| OAR/OBR | libiamf 的 `code/dep_external/src/oar` 子模块，`a7a5cc890ee088e71ff6dc13628e6e7fe74a1481` |
 | Eigen 3.4 | [同 SHA 镜像](https://github.com/eigen-mirror/eigen/tree/3147391d946bb4b6c68edd901f2add6ac1f31f8c)，`3147391d946bb4b6c68edd901f2add6ac1f31f8c` |
 | PFFFT | [官方快照](https://bitbucket.org/jpommier/pffft/get/0aec0327a6912e1a0ec5326eef737c2ce19bc836.zip)，ZIP SHA256 `53e81a31839a28c393a07e7de0ce041de94922caa71e2ce32fe37fa839b37ea0` |
 | Abseil / GoogleTest | OAR 的 FetchContent 固定为 `20250512.1` / `v1.17.0`；只编译 iamf 目标，不编译测试目标 |

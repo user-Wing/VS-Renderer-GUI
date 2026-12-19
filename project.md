@@ -42,6 +42,7 @@
 | 软件播放同步与内存预算 | 上游线程/帧池/CPU 域按负载逐级调整；音频按端点缓冲和解码块时长设置最低水位，默认目标从60ms起随告警增长，PCM 队列另外预留整块写入空间，呈现允许最多250ms的平滑节奏容差；保留VSP的8K关键包参考帧追赶 | 不把显示器限帧记为解码丢帧；CPU预缩放仍默认关闭，8K逐帧实时按素材验收 |
 | AI 字幕外置推理 | 固定 main + #36/#37 Native 音频 tap；Qt 有界传 PCM 到外置 worker，跳转按 generation 隔离 | 模型独立打包并由组件下载器安装；保留旧 GGUF 配置兼容，不移植上游 VB 页面 |
 | Shader 平面输出 | `third_party/vsr-placebo` 直接回读 YUV 平面、合并增强 hooks，独立命名空间与 color 依赖 | 保留标准 placebo 插件作为缺少组件时的兼容路径；不把 VS 吞吐当作 Native 播放帧率 |
+| VSP/VSR 实验性功能 | `experimental/d3d12` 控制解码与呈现。`experimental/d3d12LinAlg` 通过 `VSR3FP_SetCustomShaderEx` 请求 MoeSR，两个设置默认关闭。 | HLSL 使用 D3D11 呈现。仅内置 MoeSR-50K 的完整包哈希匹配且输入为 1920×1080 时，`src/render/VspLinAlg.cpp` 才在同一适配器上共享纹理与围栏。其他模型、尺寸、旧内核及不支持原生矩阵运算的设备沿用原路径。 |
 | Full/Lite 原生 Anime4K | `PlayerBuiltinProfiles.h` 定义六档；AFast CNN 使用 `Anime4KFast.h`，A CNN/AFast 1X 使用内置 HLSL 包；1X 按源尺寸处理后交给第二上采样，旧 no CNN 配置一次迁移 | 内置字节码更新仍须重建并验证像素；Full/Lite 内置档位不回退 GLSL；不兼容色彩或模型失败时明确提示并退回 D3D11，保留播放控制 |
 | 通用 GLSL/HLSL 导入 | `ShaderPackage` 编译并缓存，`CustomShader.h` 执行多 pass；兼容文件无需重建 DLL，播放不引入 VS/Python 依赖 | 当前支持 LUMA/MAIN/PREKERNEL 像素 pass、参数默认值与 gather；NATIVE 只提供尺寸，计算/外部纹理等明确拒绝，详见 Player 指南 |
 | Full/Renderer 提取末尾 shader | 核对本项目图元数据与实际 Python 正文，再将兼容的末尾节点交给原生执行器 | 前序滤镜仍由 VS 执行；不兼容时回退原 GLSL，编码导出保留完整 VPY，不实现任意 VPY→HLSL |
@@ -113,7 +114,7 @@ Cube 通过 Renderer 的普通滤镜节点和 Player 右键菜单使用。`CubeL
 | Agent Node/npm/MCP | Node 24.19.0、npm 11.17.0、MCP client/core 2.4.0；`stage-agent-runtime.ps1`固定生产包到`tools/agent`，JSONL桥提供stdio/Streamable HTTP | 缺少组件时MCP设置可安装/修复；模型对话与内置软件工具独立，许可与完整性见运行时`components.json` |
 | VapourSynth / Python | VS API4 / R81；构建和 stage 脚本，`update-vapoursynth-runtime.py` 锁定哈希 | VS 链不可用；直通路径独立 |
 | VS 插件 | BM3D 11.0、BM3Dvk2 1.0、BestSource 22；其余随运行时保留 | 对应滤镜不可用；不能用 API3 DLL 替代 |
-| FFF.Native | API20 / 固定 `85f514b`；标准脚本应用 `3fp-vsp-upstream-20261115.patch` 和 `3fp-vsr-preview.patch` 并复制本库头文件；snapshot v23 / 608 字节、外部帧v2 / 240字节，动态 C ABI | 原生播放/呈现不可用；旧内核缺少整帧布局时无法复制该画面 |
+| FFF.Native | API20，FFF_Project `9e4fb19` 加 #82、#83、#84，应用 `3fp-vsp-1.2.4.patch`。snapshot v23 / 608 字节，外部帧 v2 / 240 字节，动态 C ABI | 缺失时无法原生播放。声航在适配层禁用，不部署其模块。 |
 | FFmpeg | full09＋SVT420修正发行版（2026-11-15），AVX2；shared ABI：63/63/61/7/10/12，来源哈希见 `tools/ffmpeg-source.json`；编译原生VS源需设置 `VSR_FFMPEG_ROOT` | 相应解码/导出失败，单文件启动器先检查组件；SDK缺失时CMake明确失败 |
 | CodecScope | 固定为博客使用的 `66fbf0e`，由 `tools/stage-codecscope.ps1` 编译；Full 在 `tools/codecscope` 附带独立解析器、GPLv2 许可与对应源码 | 保留 FFprobe 的媒体信息与 FFmpeg 支持的头部追踪 |
 | GLSL / RIFE | 随包 shader 与 NCNN 模型，`stage-shaders.ps1` / `install-analysis-plugins.ps1` | 相应增强不可用；RIFE 需要 Vulkan |
@@ -166,6 +167,8 @@ Native 高风险集中于 `.deps/fff-vsp-120/FFF.Native/3FP/Core/PlayerSession.c
 4. 验证本机安装后再用 `package-portable.ps1` 从该目录暂存并生成 `dist/<版本>.7z`。单文件脚本 `package-playerlite-single.ps1` 从当前版本暂存生成 Fast LZMA2 压缩的 7z 载荷，`playerlite-launcher.c` 调用 Windows `tar.exe` 解包。两种发行均排除用户主题和配置。完整流程见 [便携更新](docs/portable-updates.md)。
 5. 解压、依赖、启动、配置和清单验证后才可报告包完成；源码推送、草稿、附件上传、正式发布分别记录，需要相应任务授权。
 
+按 [Native 构建指南](docs/native-api20-build.md) 设置 DXC 与 Agility SDK 后构建。VSP 设置入口在 `PlayerSettings.cpp`，预设切换在 `PlayerWindow.cpp`，VSR 设置与主预览在 `MainWindow.cpp`，附加预览在 `RenderRoute.h`。两个程序分别写自身 INI。
+
 文档纪律：结构/决策变化当天更新本地图；操作变化只改对应 docs 指南；用户可见变化写 changelog；测试按版本与轮次更新同一台账，不新建 `docs/update-版本.md`、`validation-版本.md`。原始日志留 `build/`，必要证据放 `development/evidence/`；不携带用户媒体。README、本地测试数据和开发记录不得混入上游 PR。
 
 ## 10. 当前状态
@@ -176,7 +179,7 @@ Native 高风险集中于 `.deps/fff-vsp-120/FFF.Native/3FP/Core/PlayerSession.c
 
 本地原生内核以主线 `5efa9fc` 和 IO PR #77 为基线，固定检出、补丁和构建步骤见 [原生内核构建](docs/native-api20-build.md)。RAW 图片通过 LibRaw 开发为 16 位 RGB。
 
-VSP Native 的安全/生命周期修复、可恢复丢帧和预算策略在 `patches/3fp-vsp-upstream-20261115.patch`；GUI 预测与失败重试入口为 `src/player/PlayerDecodeBuffer.cpp`。预算零值、缩容驻留、旧 DLL 降级、可信外部帧契约及隔离回归命令见 [Native 构建指南](docs/native-api20-build.md#native-安全与缓冲契约)。构建候选不自动更新安装目录。
+VSP Native 的安全/生命周期修复、可恢复丢帧和预算策略在 `patches/3fp-vsp-1.2.4.patch`；GUI 预测与失败重试入口为 `src/player/PlayerDecodeBuffer.cpp`。预算零值、缩容驻留、旧 DLL 降级、可信外部帧契约及隔离回归命令见 [Native 构建指南](docs/native-api20-build.md#native-安全与缓冲契约)。构建候选不自动更新安装目录。
 
 Anime4K 收敛为六档并迁移旧配置。生产 Native 必须关闭 `SecurityRegressionTests` 并检查不存在测试注入导出；Full 打包默认排除私有 OpenNGU 素材，本次 1.2.1 经授权随两个附件分发。实际发布状态以两端远端附件及哈希核验为准，流程见 [便携更新](docs/portable-updates.md)。
 

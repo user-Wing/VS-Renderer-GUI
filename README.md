@@ -66,6 +66,8 @@ Full 和单文件 Player 首次打开后会保留一个预热窗口，并默认�
 
 ## 使用边界与配置
 
+在 VS Player 和 VS Renderer 的「设置 → 实验性功能」可分别开启 D3D12 硬件解码与呈现、D3D12 Linalg 加速。后者仅用于内置 MoeSR-50K 的 1920×1080 SDR 输入，不需要同时开启前者。两项默认关闭，硬件不支持矩阵运算时保留 D3D11。
+
 - **8K48 AV1 软件播放不保证逐帧实时**；持续算力不足时优先跟随播放时间，必要时跳过部分画面，避免整段明显慢放，实际范围见[测试台账](development/validation.md)。这是dav1d纯解码限制，软件解码48帧需要14700K以上的处理器。增强/补帧也没有通用实时保证。
 - 原始高度 ≥2160p 时禁用内置MoeSR和Anime4K；D3D11/Jinc 可用，自定义 VPY 需自行评估负载。
 - 默认使用3FP原生色彩处理；Full中的libplacebo仅供手动对照mpv，见 [色彩设置](docs/color-management.md)。
