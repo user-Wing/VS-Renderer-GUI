@@ -20,12 +20,24 @@ if(!$MSBuild){
 }
 $buildProcess=[System.Diagnostics.Process]::GetCurrentProcess()
 $previousPriority=$buildProcess.PriorityClass
+$matrixArgs=@()
+if($env:VSP_LINALG_DXC){
+    $sdk=(Resolve-Path -LiteralPath $env:VSP_LINALG_SDK -ErrorAction Stop).Path
+    $generated=Join-Path $NativeRoot 'FFF.Native/obj/VspLinAlg'
+    & python (Join-Path $PSScriptRoot 'build-vsp-linalg.py') $generated $env:VSP_LINALG_DXC
+    if($LASTEXITCODE -ne 0){throw 'LinAlg shader build failed.'}
+    $matrixArgs=@("/p:ForceImportBeforeCppTargets=$PSScriptRoot/VspLinAlg.targets","/p:VspSdk=$sdk","/p:VspGenerated=$generated")
+}
 try {
     $buildProcess.PriorityClass='BelowNormal'
-    & $MSBuild "$NativeRoot/FFF.Native/FFF.Native.vcxproj" /t:Rebuild "/m:$BuildParallelism" /p:MultiProcessorCompilation=false /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v145 "/p:LibiamfRoot=$LibiamfRoot" /p:FFF_FORCE_LIBIAMF=true /p:SecurityRegressionTests=false /v:minimal /nologo
+    & $MSBuild "$NativeRoot/FFF.Native/FFF.Native.vcxproj" /t:Rebuild "/m:$BuildParallelism" /p:MultiProcessorCompilation=false /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v145 "/p:NativeDependencyRoot=$NativeRoot/third_party" "/p:LibiamfRoot=$LibiamfRoot" /p:FFF_FORCE_LIBIAMF=true /p:SecurityRegressionTests=false /v:minimal /nologo @matrixArgs
 } finally {
     $buildProcess.PriorityClass=$previousPriority
 }
 if($LASTEXITCODE -ne 0){throw 'Anime4K Fast Native build failed.'}
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 Copy-Item -LiteralPath "$NativeRoot/FFF.Native/x64/Release/FFF.Native.dll" -Destination $OutputDirectory -Force
+if($matrixArgs.Count){
+    $core=New-Item -ItemType Directory -Path (Join-Path $OutputDirectory 'D3D12') -Force
+    Copy-Item -LiteralPath "$sdk/bin/x64/D3D12Core.dll" -Destination $core.FullName -Force
+}

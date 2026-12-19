@@ -13,6 +13,9 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#ifdef VSP_LINALG
+#include "VspLinAlg.h"
+#endif
 
 namespace vsr::shader {
 using Microsoft::WRL::ComPtr;
@@ -35,6 +38,9 @@ class Pipeline {
     Surface* processed_=nullptr;
     unsigned outputWidth_=0,outputHeight_=0;
     std::string error_;
+#ifdef VSP_LINALG
+    vsr::linalg::Filter matrix_;
+#endif
 
     bool surface(Surface& s,unsigned width,unsigned height) {
         if(s.texture && s.width==width && s.height==height)return true;
@@ -89,10 +95,15 @@ float4 merge(float2 uv:TEXCOORD0):SV_Target{float4 c=tex.SampleLevel(smp,uv,0);f
 public:
     bool active() const{return !passes_.empty();}
     const std::string& error() const{return error_;}
-    void reset(){surfaces_.clear();shaders_.clear();vertex_.Reset();sampler_.Reset();constants_.Reset();lumaConstants_.Reset();extractLuma_.Reset();mergeLuma_.Reset();device_=nullptr;processed_=nullptr;}
+    void reset(){
+#ifdef VSP_LINALG
+        matrix_={nullptr,false,matrix_.model};
+#endif
+        surfaces_.clear();shaders_.clear();vertex_.Reset();sampler_.Reset();constants_.Reset();lumaConstants_.Reset();extractLuma_.Reset();mergeLuma_.Reset();device_=nullptr;processed_=nullptr;
+    }
     void clear(){reset();passes_.clear();outputWidth_=outputHeight_=0;error_.clear();}
     // Parse/instantiate in a temporary pipeline so a failed replacement preserves the old one.
-    bool load(const char* path,unsigned width,unsigned height,ID3D11Device* device) {
+    bool load(const char* path,unsigned width,unsigned height,ID3D11Device* device,bool linalg=false) {
         if(!path || !*path){clear();return true;}
         if(width>16384 || height>16384 || bool(width)!=bool(height)){error_="Invalid custom shader output size.";return false;}
         const std::u8string utf8(path,path+std::strlen(path));
@@ -111,6 +122,9 @@ public:
             if(valid){p.bytecode.assign(bytes.data()+at,bytes.data()+at+length);valid=std::memcmp(p.bytecode.data(),"DXBC",4)==0;at+=length;next.passes_.push_back(std::move(p));}
         }
         if(!valid || at!=bytes.size()){error_="Invalid custom shader package format.";return false;}
+#ifdef VSP_LINALG
+        if(linalg) next.matrix_.identify(bytes.data()+12,bytes.size()-12,count);
+#endif
         next.outputWidth_=width;next.outputHeight_=height;
         if(device && !next.initialize(device)){error_=next.error_;return false;}
         *this=std::move(next);return true;
@@ -134,6 +148,16 @@ public:
         const auto merge=[&](){if(!lumaActive)return true;auto *luma=saved["LUMA"];auto &rgb=surfaces_[passes_.size()+1+(lumaSource==&surfaces_[passes_.size()+1])];if(!surface(rgb,luma->width,luma->height))return false;lumaDraw(rgb,mergeLuma_.Get(),lumaSource->view.Get(),luma->view.Get());saved["MAIN"]=&rgb;prekernel=false;lumaActive=false;return true;};
 
         for(size_t i=0;i<passes_.size();++i){const auto &p=passes_[i];
+#ifdef VSP_LINALG
+            const auto model=matrix_.model;
+            if(model==1 && !matrix_.failed && input.width==1920 && input.height==1080 && i==0){
+                constexpr unsigned last=51, scale=2;
+                auto& s=surfaces_[last];
+                if(surface(s,input.width*scale,input.height*scale) && matrix_.run(context,input.texture.Get(),s.texture.Get())){
+                    saved["MAIN"]=&s;i=last;continue;
+                }
+            }
+#endif
             if(p.hook!="LUMA" && !merge())return false;
             if(p.hook=="LUMA" && !lumaActive){lumaSource=saved[prekernel?"PREKERNEL":"MAIN"];auto &luma=surfaces_[passes_.size()];if(!surface(luma,lumaSource->width,lumaSource->height))return false;lumaDraw(luma,extractLuma_.Get(),lumaSource->view.Get(),nullptr);saved["LUMA"]=&luma;lumaActive=true;}
             if(p.hook=="PREKERNEL" && !prekernel){saved["PREKERNEL"]=saved["MAIN"];prekernel=true;}

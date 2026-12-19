@@ -387,7 +387,8 @@ void PlayerWindow::applyScaling() {
         // A new source must publish its own metadata before reusing the remembered shader.
         const bool sourceReady=source_.isEmpty() || positionRestored_;
         const bool compatible=sourceReady && !hlslFailed_ && !imageMode_ && !audioMode_ && !networkSource() && hlslColorCompatible();
-        if(!visible->setCustomShader(compatible?customShaderPackage_:QString()) && compatible && !customShaderPackage_.isEmpty()){
+        const bool linalg=compatible && nativeAnime_ && qualityStage_==10 && settings_->value("experimental/d3d12LinAlg",false).toBool();
+        if(!visible->setCustomShader(compatible?customShaderPackage_:QString(),0,0,linalg) && compatible && !customShaderPackage_.isEmpty()){
             hlslFallback_=tr("自定义 HLSL 未启用：%1").arg(visible->lastError());visible->setCustomShader({});
             if(nativeAnime_ && (qualityStage_==6 || qualityStage_==7)){
                 customShaderPackage_.clear();hlslFailed_=true;nativeAnime_=false;qualityStage_=5;profileFallback_=true;

@@ -188,6 +188,52 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(qAbs(player.position()-30000000)<1000000,5000);
         QVERIFY(!player.playing_);
     }
+    void experimentalPlayback(){
+        const auto source=qEnvironmentVariable("VSR_TEST_MOESR_SOURCE");
+        if(source.isEmpty())QSKIP("Set VSR_TEST_MOESR_SOURCE to a 1080p SDR clip");
+        QTemporaryDir directory;
+        const auto previous=qgetenv("VSR_PLAYER_CONFIG");
+        const auto restore=qScopeGuard([&]{if(previous.isNull())qunsetenv("VSR_PLAYER_CONFIG");else qputenv("VSR_PLAYER_CONFIG",previous);});
+        qputenv("VSR_PLAYER_CONFIG",directory.filePath("player.ini").toUtf8());
+        {
+            PlayerWindow player;
+            bool saved=false;
+            QTimer::singleShot(100,&player,[&]{
+                auto *dialog=player.findChild<QDialog*>("playerSettings");QVERIFY(dialog);
+                auto close=qScopeGuard([&]{dialog->reject();});
+                int found=0;
+                for(auto *box:dialog->findChildren<QCheckBox*>()){
+                    if(!box->text().startsWith("D3D12 "))continue;
+                    QVERIFY(!box->isChecked());box->setChecked(true);++found;
+                }
+                QCOMPARE(found,2);
+                auto *apply=dialog->findChild<QPushButton*>("playerApplySettings");QVERIFY(apply);apply->click();saved=true;
+            });
+            player.showSettings();QVERIFY(saved);
+        }
+        QSettings settings(configPath(),QSettings::IniFormat);
+        QVERIFY(settings.value("experimental/d3d12").toBool());
+        QVERIFY(settings.value("experimental/d3d12LinAlg").toBool());
+        settings.setValue("basic/autoplay",true);
+        settings.setValue("playback/remember",false);
+        settings.setValue("player/muted",true);
+        settings.sync();
+        PlayerWindow player;player.resize(1280,800);player.show();
+        QVERIFY(player.openFile(source));
+        for(bool moe:{false,true}){
+            if(moe)player.loadPreset(QDir(PresetStore::directory()).filePath("builtin/MoeSR-50K.vpy"));
+            QVERIFY(player.clock_->d3d12Enabled()!=moe);
+            QTRY_VERIFY_WITH_TIMEOUT(player.snapshot().presentedVideoFrames>=24,15000);
+            auto start=player.snapshot();
+            QTRY_VERIFY_WITH_TIMEOUT(player.snapshot().presentedVideoFrames>=start.presentedVideoFrames+96,12000);
+            auto end=player.snapshot();
+            qInfo()<<"MoeSR"<<moe<<"path"<<end.uploadPath<<"presented"<<end.presentedVideoFrames-start.presentedVideoFrames
+                   <<"dropped"<<end.droppedVideoFrames-start.droppedVideoFrames<<"audio"<<end.decodedAudioFrames<<"errors"<<end.decodeErrors;
+            QCOMPARE(end.decodeErrors,0u);
+            if(qEnvironmentVariableIsSet("VSR_TEST_D3D12") && !moe)QVERIFY(end.uploadPath==9 || end.uploadPath==10);
+            if(moe){QCOMPARE(player.qualityStage_,10);QVERIFY(!player.customShaderPackage_.isEmpty());}
+        }
+    }
     void d3d12VideoPresentation() {
         if(!qEnvironmentVariableIsSet("VSR_TEST_D3D12"))QSKIP("Set VSR_TEST_D3D12 on a D3D12-capable adapter");
         QTemporaryDir directory;

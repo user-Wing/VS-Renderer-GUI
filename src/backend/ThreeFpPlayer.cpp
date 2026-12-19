@@ -59,7 +59,7 @@ bool ThreeFpPlayer::createSession()
     check(api_.setVolume(handle_, volume_, muted_ ? 1u : 0u), QStringLiteral("音量"));
     if (!outputFormat_.isEmpty()) api_.setExternalOutputFormat(handle_, outputFormat_.toUtf8().constData());
     if (!upscaleShaderPath_.isEmpty() && !check(api_.setUpscaleShader(handle_,upscaleShaderPath_.toUtf8().constData()),QStringLiteral("OpenNGU"))) return false;
-    if (!customShaderPath_.isEmpty() && !check(api_.setCustomShader(handle_, customShaderPath_.toUtf8().constData(), customShaderWidth_, customShaderHeight_), QStringLiteral("加载 HLSL 着色器")))
+    if (!customShaderPath_.isEmpty() && !check(api_.setCustomShader(handle_, customShaderPath_.toUtf8().constData(), customShaderWidth_, customShaderHeight_, customShaderLinAlg_), QStringLiteral("加载 HLSL 着色器")))
         return false;
     if (customColorSettings_) api_.setColorSettings(handle_, &colorSettings_);
     if(videoSuperResolution_)api_.setVideoEnhancement(handle_,false,true);
@@ -254,12 +254,12 @@ bool ThreeFpPlayer::setUpscaleShader(const QString &path) {
     if(!createSession() || !check(api_.setUpscaleShader(handle_,path.toUtf8().constData()),QStringLiteral("OpenNGU")))return false;
     upscaleShaderPath_=path;return true;
 }
-bool ThreeFpPlayer::setCustomShader(const QString &path,int width,int height)
+bool ThreeFpPlayer::setCustomShader(const QString &path,int width,int height,bool linalg)
 {
     if(width<0 || height<0 || width>16384 || height>16384 || bool(width)!=bool(height))return false;
     if(path.isEmpty() && !handle_){customShaderPath_.clear();customShaderWidth_=customShaderHeight_=0;return true;}
-    if(!createSession() || !check(api_.setCustomShader(handle_,path.toUtf8().constData(),width,height),QStringLiteral("加载 HLSL 着色器")))return false;
-    customShaderPath_=path;customShaderWidth_=width;customShaderHeight_=height;
+    if(!createSession() || !check(api_.setCustomShader(handle_,path.toUtf8().constData(),width,height,linalg),QStringLiteral("加载 HLSL 着色器")))return false;
+    customShaderLinAlg_=linalg;customShaderPath_=path;customShaderWidth_=width;customShaderHeight_=height;
     return true;
 }
 

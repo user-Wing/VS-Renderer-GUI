@@ -20,6 +20,7 @@ public:
     bool ready() const;
     QString lastError() const;
     bool resetVideoOutput();
+    bool resetVideoOutput(bool d3d12) { d3d12_=d3d12; return resetVideoOutput(); }
     bool openFile(const QString &path);
     bool play();
     bool pause();
@@ -28,6 +29,7 @@ public:
     bool setDecodeBuffer(quint64 bytes,unsigned frames);
     bool setAudioOutput(const QString &endpoint, bool exclusive);
     bool setD3D12(bool enabled);
+    bool d3d12Enabled() const { return d3d12_; }
     bool setClockOnly(bool enabled);
     bool setSoftwarePreScale(int height);
     void stop();
@@ -54,7 +56,7 @@ public:
     bool setScalingAlgorithms(ThreeFpScalingAlgorithm upscale, ThreeFpScalingAlgorithm downscale);
     void setSecondaryScaling(int algorithm);
     bool setUpscaleShader(const QString &packagePath);
-    bool setCustomShader(const QString &packagePath, int outputWidth = 0, int outputHeight = 0);
+    bool setCustomShader(const QString &packagePath, int outputWidth = 0, int outputHeight = 0, bool linalg = false);
     bool setChromaAlgorithm(int algorithm);
     void setView(float zoom, float panX, float panY);
     void redraw();
@@ -105,6 +107,7 @@ private:
     bool antiRinging_ = false;
     QString outputFormat_;
     QString customShaderPath_, upscaleShaderPath_;
+    bool customShaderLinAlg_ = false;
     int customShaderWidth_ = 0, customShaderHeight_ = 0;
     quint64 subtitleSequence_ = 0;
     bool vrrPresent_ = false;

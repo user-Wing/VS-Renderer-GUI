@@ -123,6 +123,7 @@ private:
     QList<DiscIndexPart> discIndexParts_;
     QSet<QString> discIndexAttempted_;
     QProcess *discIndexer_=nullptr;
+    bool useD3D12() const;
     bool openMedia();
     bool networkSource() const;
     void savePosition();

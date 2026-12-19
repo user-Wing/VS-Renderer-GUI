@@ -435,6 +435,11 @@ bool PlayerWindow::openFile(const QString &input) {
     if(image){clock_->stop();output_->stop();profileResize_->stop();playing_=autoPlay_ && imagePages_>1;autoPlay_=false;play_->setText(playing_?QStringLiteral("Ⅱ"):QStringLiteral("▶"));pane_->setSurfaceActive(false);pane_->setPlaceholderText(tr("正在解码图片…"));timeline_->setValue(0);timeline_->setProperty("chapters",QJsonArray());timeline_->setProperty("duration",0);time_->setText("00:00:00.000");frame_->setText("0");duration_->setText("/ —");showStatus(tr("打开文件：%1").arg(QFileInfo(source_).fileName()));imageLoader_->open(source_);return true;}
     const bool opened=openMedia();if(opened)showStatus(tr("打开文件：%1").arg(QFileInfo(source_).fileName()));return opened;
 }
+bool PlayerWindow::useD3D12() const {
+    // The HLSL pipeline shares D3D11 surfaces with the optional D3D12 matrix queue.
+    return direct_ && !minimalMode_ && profile()!="Anime" && customShaderPackage_.isEmpty()
+        && settings_->value("experimental/d3d12",false).toBool();
+}
 bool PlayerWindow::openMedia() {
     lav_.reset();
 #ifdef VSR_LITE_PLAYER
@@ -445,7 +450,7 @@ bool PlayerWindow::openMedia() {
         playerAudioExtensions().contains(QFileInfo(source_).suffix().toLower()))), false);
 #endif
     applyScaling();
-    if(!clock_->setD3D12(direct_ && !minimalMode_ && settings_->value("experimental/d3d12",false).toBool())) {setError(clock_->lastError());return false;}
+    if(!clock_->setD3D12(useD3D12())) {setError(clock_->lastError());return false;}
     clock_->setClockOnly(minimalMode_ || audioMode_ || (!direct_ && !madvrMode()));
     const bool nativeAudio=settings_->value("audio/renderer","3FP").toString()!="DirectShow";
     if(!clock_->setAudioOutput(nativeAudio?settings_->value("audio/endpoint").toString():QString(),nativeAudio && settings_->value("audio/exclusive",false).toBool())) {setError(clock_->lastError());return false;}
@@ -646,7 +651,11 @@ void PlayerWindow::loadPreset(const QString &requestedPath) {
     }
     settings_->remove("render/customShader");customShaderPackage_.clear();hlslParameters_.clear();hlslFallback_.clear();hlslFailed_=false;clock_->setCustomShader({});output_->setCustomShader({});nativeAnime_=nativeBuiltinCompatible();
     interpolationAuto_=false;settings_->setValue("player/interpolationAuto",false);
-    profileFallback_=false;profileStartup_.invalidate();qualityStage_=initialQualityStage();settings_->setValue("player/preset",preset_); if (!source_.isEmpty() && !imageMode_) refreshScript();
+    profileFallback_=false;profileStartup_.invalidate();qualityStage_=initialQualityStage();settings_->setValue("player/preset",preset_);
+    if(!source_.isEmpty() && !imageMode_){
+        if(clock_->d3d12Enabled()!=useD3D12())applySettings(true);
+        else refreshScript();
+    }
 }
 void PlayerWindow::togglePlayback() {
     relativeTimeBase_=-1;

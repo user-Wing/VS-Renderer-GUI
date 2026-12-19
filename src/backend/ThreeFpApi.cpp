@@ -137,9 +137,14 @@ ThreeFpResult ThreeFpApi::setPresentConfig(void *h, bool e) const { return avail
 ThreeFpResult ThreeFpApi::setPacingConfig(void *h, bool e) const { return available() && setPacingConfig_ ? setPacingConfig_(h, e ? 1u : 0u) : ThreeFpResult::NotSupported; }
 ThreeFpResult ThreeFpApi::setViewTransform(void *h, float z, float x, float y) const { return available() ? setViewTransform_(h, z, x, y) : ThreeFpResult::NativeFailure; }
 ThreeFpResult ThreeFpApi::setScalingAlgorithms(void *h, ThreeFpScalingAlgorithm u, ThreeFpScalingAlgorithm d) const { return available() ? setScalingAlgorithms_(h, u, d) : ThreeFpResult::NativeFailure; }
-ThreeFpResult ThreeFpApi::setCustomShader(void *h,const char *path,int width,int height) const {
+ThreeFpResult ThreeFpApi::setCustomShader(void *h,const char *path,int width,int height,bool linalg) const {
     if(!available())return ThreeFpResult::NativeFailure;
     using Fn=ThreeFpResult(*)(void*,const char*,std::uint32_t,std::uint32_t);
+    if(linalg){
+        using Ex=ThreeFpResult(*)(void*,const char*,std::uint32_t,std::uint32_t,std::uint32_t);
+        if(auto set=reinterpret_cast<Ex>(library_.resolve("VSR3FP_SetCustomShaderEx")))
+            return set(h,path,std::uint32_t(width),std::uint32_t(height),1);
+    }
     const auto call=reinterpret_cast<Fn>(library_.resolve("VSR3FP_SetCustomShader"));
     return call?call(h,path,std::uint32_t(width),std::uint32_t(height)):ThreeFpResult::NotSupported;
 }

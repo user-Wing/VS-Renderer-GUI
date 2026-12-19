@@ -325,7 +325,7 @@ MainWindow::MainWindow(QWidget *parent)
             [this](const VapourSynthClipInfo &processed, const VapourSynthClipInfo &source) {
         if(!hlslPreviewPackage_.isEmpty()){
             const auto size=hlslOutputSize(hlslPreviewParameters_,QSize(processed.width,processed.height));
-            if(size.isEmpty() || !hlslAspectCompatible(hlslPreviewParameters_,QSize(processed.width,processed.height),size) || !processedPlayer_->setCustomShader(hlslPreviewPackage_,size.width(),size.height())){
+            if(size.isEmpty() || !hlslAspectCompatible(hlslPreviewParameters_,QSize(processed.width,processed.height),size) || !processedPlayer_->setCustomShader(hlslPreviewPackage_,size.width(),size.height(),vsr::rendererSettings().value("experimental/d3d12LinAlg",false).toBool())){
                 hlslPreviewRetryGlSl_=true;hlslPreviewFallback_=QStringLiteral("HLSL 输出不兼容，已回退原 GLSL。");renderPrimaryRoute();return;
             }
         }
@@ -697,6 +697,21 @@ QWidget *MainWindow::buildSettingsPage()
         }
         QMessageBox::information(this,QStringLiteral("3FUI"),QStringLiteral("导出插件已安装。请重新启动 3FUI。"));
     });
+    categories->addItem(QStringLiteral("实验性功能"));
+    auto *experimental=addCategory();
+    auto *d3d12=new QCheckBox(QStringLiteral("D3D12 硬件解码与呈现"));
+    auto *linalg=new QCheckBox(QStringLiteral("D3D12 Linalg 加速 (MoeSR-50K only)"));
+    d3d12->setChecked(vsr::rendererSettings().value("experimental/d3d12",false).toBool());
+    linalg->setChecked(vsr::rendererSettings().value("experimental/d3d12LinAlg",false).toBool());
+    experimental->addRow(d3d12);
+    experimental->addRow(linalg);
+    experimental->addRow(new QLabel(QStringLiteral("重新打开源视频和渲染预览后生效。HLSL 预览保留 D3D11 呈现。")));
+    connect(d3d12,&QCheckBox::toggled,this,[](bool enabled){
+        vsr::rendererSettings().setValue("experimental/d3d12",enabled);
+    });
+    connect(linalg,&QCheckBox::toggled,this,[](bool enabled){
+        vsr::rendererSettings().setValue("experimental/d3d12LinAlg",enabled);
+    });
     categories->setCurrentRow(0);
     return page;
 }
@@ -1031,7 +1046,7 @@ void MainWindow::connectPlayback()
         decoderButton_->setText(mode == 2 ? "3FP-HW" : "3FP-SW");
         const auto path = sourcePath_->text();
         if (path.isEmpty()) return;
-        if (!sourcePlayer_->openFile(path)) {
+        if (!(sourcePlayer_->setD3D12(vsr::rendererSettings().value("experimental/d3d12",false).toBool()) && sourcePlayer_->openFile(path))) {
             setStatus(sourcePlayer_->lastError(), true);
             return;
         }
@@ -1177,7 +1192,7 @@ bool MainWindow::loadSource(const QString &path, bool allowMissing)
         positionLabel_->setText(formatTime(0));
         durationLabel_->setText(formatTime(0));
     }
-    const bool left = available && sourcePlayer_->openFile(path);
+    const bool left = available && (sourcePlayer_->setD3D12(vsr::rendererSettings().value("experimental/d3d12",false).toBool()) && sourcePlayer_->openFile(path));
     sourcePane_->setSurfaceActive(left);
     processedPane_->setSurfaceActive(false);
     const auto hint = left
@@ -1287,7 +1302,8 @@ void MainWindow::renderPrimaryRoute()
     processedPane_->setSurfaceActive(true);
     processedPane_->setBadge(QStringLiteral("VS · 加载中"));
     setStatus(QStringLiteral("正在通过 VSScript 载入处理链…"));
-    if (!processedPlayer_->resetVideoOutput()) {
+    const bool d3d12=hlslPreviewPackage_.isEmpty() && vsr::rendererSettings().value("experimental/d3d12",false).toBool();
+    if (!processedPlayer_->resetVideoOutput(d3d12)) {
         processedPane_->setSurfaceActive(false);
         processedPane_->setPlaceholderText(processedPlayer_->lastError());
         setStatus(processedPlayer_->lastError(), true);

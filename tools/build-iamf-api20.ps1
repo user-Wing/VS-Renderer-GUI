@@ -16,9 +16,9 @@ $VcVars=(Resolve-Path -LiteralPath $VcVars).Path
 $CMake=(Get-Command $CMake -ErrorAction Stop).Source
 $Ninja=(Get-Command $Ninja -ErrorAction Stop).Source
 $commit=(& git -C $SourceRoot rev-parse HEAD).Trim()
-if($commit -ne 'b276f4371a8ae4f370a656e914f7b07e4cd5a2fa'){throw 'Use the pinned libiamf source revision from docs/native-api20-build.md.'}
+if($commit -ne '67eaf127c78e4ca02f84c187a1511e731a459ad4'){throw 'Use the pinned libiamf source revision from docs/native-api20-build.md.'}
 $oar=Join-Path $SourceRoot 'code\dep_external\src\oar'
-if((& git -C $oar rev-parse HEAD).Trim() -ne 'ca14b54381b6e8482a72dcc65c3adb17d6751db0'){throw 'Initialize the pinned OAR submodule first.'}
+if((& git -C $oar rev-parse HEAD).Trim() -ne 'a7a5cc890ee088e71ff6dc13628e6e7fe74a1481'){throw 'Initialize the pinned OAR submodule first.'}
 New-Item -ItemType Directory -Path $BuildDirectory -Force | Out-Null
 $BuildDirectory=(Resolve-Path -LiteralPath $BuildDirectory).Path
 $command=Join-Path $BuildDirectory 'build-iamf.cmd'

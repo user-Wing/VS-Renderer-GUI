@@ -291,7 +291,7 @@ public:
     ThreeFpResult setScalingAlgorithms(void *handle, ThreeFpScalingAlgorithm upscale,
                                        ThreeFpScalingAlgorithm downscale) const;
     ThreeFpResult setUpscaleShader(void *handle, const char *path) const;
-    ThreeFpResult setCustomShader(void *handle, const char *packagePath, int width, int height) const;
+    ThreeFpResult setCustomShader(void *handle, const char *packagePath, int width, int height, bool linalg) const;
     ThreeFpResult snapshot(void *handle, ThreeFpSnapshot *snapshot) const;
     ThreeFpResult setColorSettings(void *handle, const VsrColorSettings *settings) const;
     ThreeFpResult colorStatus(void *handle, VsrColorStatus *status) const;

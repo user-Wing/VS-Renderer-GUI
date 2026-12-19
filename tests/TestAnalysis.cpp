@@ -33,6 +33,7 @@
 #include <QStackedWidget>
 #include "graph/FilterCatalog.h"
 #include <QCheckBox>
+#include "runtime/PortableLayout.h"
 #include <QColorDialog>
 #include <QFont>
 #include <QGridLayout>
@@ -1336,6 +1337,53 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(hasPresented(framePts, 20000000), 8000);
     }
 
+    void experimentalMoePreview(){
+        const auto source=qEnvironmentVariable("VSR_TEST_MOESR_SOURCE");
+        if(source.isEmpty())QSKIP("Set VSR_TEST_MOESR_SOURCE to a 1080p SDR clip");
+        const auto name=qApp->applicationName();
+        QTemporaryDir directory;QVERIFY(directory.isValid());
+        const auto previous=qgetenv("VSR_SINGLE_PLAYER_PATH");
+        const auto restore=qScopeGuard([&]{
+            qApp->setApplicationName(name);
+            if(previous.isNull())qunsetenv("VSR_SINGLE_PLAYER_PATH");else qputenv("VSR_SINGLE_PLAYER_PATH",previous);
+        });
+        qputenv("VSR_SINGLE_PLAYER_PATH",directory.filePath("VSRenderer.exe").toUtf8());
+        qApp->setApplicationName("VS Renderer");
+        MainWindow window;window.resize(1300,800);window.show();window.showSettings();
+        auto *categories=window.findChild<QListWidget*>("rendererSettingsCategories");QVERIFY(categories);
+        const auto items=categories->findItems("实验性功能",Qt::MatchExactly);QCOMPARE(items.size(),1);
+        categories->setCurrentItem(items.first());
+        int found=0;
+        for(auto *box:window.findChildren<QCheckBox*>()){
+            if(!box->isVisible() || !box->text().startsWith("D3D12 "))continue;
+            QVERIFY(!box->isChecked());box->click();++found;
+        }
+        QCOMPARE(found,2);
+        QVERIFY(rendererSettings().value("experimental/d3d12").toBool());
+        QVERIFY(rendererSettings().value("experimental/d3d12LinAlg").toBool());
+        window.selectPage(0);
+        FilterGraph graph;int node=graph.add("anime4k");
+        graph.setParameter(node,"mode","自定义 GLSL");
+        graph.setParameter(node,"shader",QDir(qApp->applicationDirPath()).filePath("shaders/moesr-50k.hlsl"));
+        graph.setParameter(node,"hlsl",true);
+        graph.setParameter(node,"output_mode","指定分辨率");
+        graph.setParameter(node,"width",3840);graph.setParameter(node,"height",2160);
+        window.replaceTimeGroups({{QStringLiteral("全片"),0,graph}});
+        QVERIFY(window.loadSource(source));
+        QTRY_VERIFY2_WITH_TIMEOUT(window.sourcePlayer_->snapshot().presentedVideoFrames>0,qPrintable(window.taskStatus_->text()),15000);
+        window.validateScript();
+        QTRY_VERIFY2_WITH_TIMEOUT(window.vsScriptReady_ && window.lastVsFrame_>=0 && window.processedPlayer_->snapshot().presentedVideoFrames>0,qPrintable(window.taskStatus_->text()),30000);
+        QVERIFY2(!window.hlslPreviewPackage_.isEmpty(),qPrintable(window.hlslPreviewFallback_));
+        const auto shown=window.processedPlayer_->snapshot().presentedVideoFrames;
+        window.requestProcessedFrame(1);
+        QTRY_VERIFY_WITH_TIMEOUT(window.processedPlayer_->snapshot().presentedVideoFrames>shown,10000);
+        qInfo()<<"source path"<<window.sourcePlayer_->snapshot().uploadPath<<"preview frame"<<window.lastVsFrame_;
+        window.replaceTimeGroups({{QStringLiteral("全片"),0,FilterGraph{}}});
+        window.validateScript();
+        QTRY_VERIFY_WITH_TIMEOUT(window.vsScriptReady_ && window.lastVsFrame_>=0 && window.processedPlayer_->snapshot().presentedVideoFrames>0,15000);
+        QVERIFY(window.hlslPreviewPackage_.isEmpty());
+        qInfo()<<"unfiltered preview path"<<window.processedPlayer_->snapshot().uploadPath;
+    }
     void rendererHlslPreviewAndGlslFallback(){
         QTemporaryDir directory;QVERIFY(directory.isValid());
         const auto source=directory.filePath("renderer-hlsl.mkv"),shader=directory.filePath("renderer.glsl");

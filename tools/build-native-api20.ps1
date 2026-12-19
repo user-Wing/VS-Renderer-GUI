@@ -12,10 +12,10 @@ $DependenciesRoot=(Resolve-Path -LiteralPath $DependenciesRoot).Path
 $LibiamfRoot=(Resolve-Path -LiteralPath $LibiamfRoot).Path
 $checkout=(& git -C $NativeRoot rev-parse --show-toplevel).Trim()
 if($LASTEXITCODE -ne 0 -or (Resolve-Path -LiteralPath $checkout).Path -ne $NativeRoot){throw 'NativeRoot must be a separate FFF_Project Git checkout.'}
-$commit=(& git -C $NativeRoot rev-parse HEAD).Trim()
-if($commit -ne '51e9d11cc81a02aeaa0c386ed2410289ccfb28f0'){throw 'Checkout the pinned upstream commit 51e9d11cc81a02aeaa0c386ed2410289ccfb28f0 first.'}
+$commit=(& git -C $NativeRoot rev-parse 'HEAD^{tree}').Trim()
+if($commit -ne 'bf9651bb2b21070332b409bafb0266e91dd4aa5c'){throw 'Merge the pinned upstream PRs as documented in docs/native-api20-build.md to obtain tree bf9651bb2b21070332b409bafb0266e91dd4aa5c first.'}
 $projectRoot=Split-Path $PSScriptRoot -Parent
-$integrationPatch=Join-Path $projectRoot 'patches/3fp-vsp-1.2.3.patch'
+$integrationPatch=Join-Path $projectRoot 'patches/3fp-vsp-1.2.4.patch'
 $ErrorActionPreference='Continue'
 & git -C $NativeRoot apply --reverse --check $integrationPatch 2>$null
 $integrationApplied=$LASTEXITCODE -eq 0
