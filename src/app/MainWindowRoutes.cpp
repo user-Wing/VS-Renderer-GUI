@@ -20,7 +20,6 @@
 #include <QFileDialog>
 #include <QSettings>
 #include <QSaveFile>
-#include <QStandardPaths>
 #include <QSignalBlocker>
 #include <QFutureWatcher>
 #include <QMessageBox>
@@ -166,7 +165,7 @@ void MainWindow::renderAdditionalRoute(int index){
     if(!activePreset_.isEmpty()){QFile file(activePreset_);FilterGraph graph;SourceFilter filter=SourceFilter::Ffms2;compatible=file.open(QIODevice::ReadOnly) && PresetStore::verifiedGraph(QString::fromUtf8(file.readAll()),&graph,&filter);if(compatible)groups={{QStringLiteral("全片"),0,graph}};}
     if(compatible){const auto plan=hlslPreviewPlan(groups.first().graph);if(!plan.shaderPath.isEmpty() && !sourcePlayer_->snapshot().isHdrSource){const auto package=ShaderPackage::enhance(ShaderPackage::maskRegions(ShaderPackage::prepare(plan.shaderPath),plan.regions),plan.enhancements);if(!package.packagePath.isEmpty()){shader=package.packagePath;parameters=plan.parameters;groups.first().graph=plan.graph;result=VpyScriptBuilder::buildGroups(sourcePath_->text(),static_cast<SourceFilter>(sourceFilter_->currentData().toInt()),groups);}}}
     if(!result.errors.isEmpty()){setStatus(result.errors.join('\n'),true);return;}
-    const auto directory=QStandardPaths::writableLocation(QStandardPaths::CacheLocation);QDir().mkpath(directory);
+    const auto directory=vsr::configFile("cache");QDir().mkpath(directory);
     const auto path=QDir(directory).filePath(QString("preview-route-%1.vpy").arg(index+1));QSaveFile file(path);if(!file.open(QIODevice::WriteOnly) || file.write(result.script.toUtf8())<0 || !file.commit()){setStatus(QStringLiteral("该路脚本写入失败。"),true);return;}
     routes_[index].previewScript=currentScript().script;
     additionalRoutes_[index-1]->setVisible(compareView_->routeDisplayed(index));
@@ -274,7 +273,7 @@ _background = core.std.BlankClip(_side, color=[%2, %3, %4])
 core.std.MaskedMerge(_background, _side, _changes).set_output(0)
 )PY").arg(route.modified ? "_after" : "_before",
         QString::number(route.background.redF()), QString::number(route.background.greenF()), QString::number(route.background.blueF()));
-    const auto directory = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    const auto directory = vsr::configFile("cache");
     QDir().mkpath(directory);
     auto *preview = route.preview.get();
     preview->setVisible(compareView_->routeDisplayed(routes_.size() + index));

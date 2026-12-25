@@ -1,5 +1,7 @@
 #pragma once
 #include <QWidget>
+#include <memory>
+class QTemporaryDir;
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QProcess>
@@ -42,6 +44,7 @@ private:
     QNetworkAccessManager *network_;QProcess process_;
     QHash<QString,QList<ComponentRelease>> releases_;QHash<QString,QTreeWidgetItem *> groups_;
     QList<ComponentRelease> queue_;ComponentRelease selected_,software_;
+    std::unique_ptr<QTemporaryDir> work_;
     QJsonArray plan_;QString cache_,archive_,staging_;int pending_=0;bool downloading_=false;
 };
 }

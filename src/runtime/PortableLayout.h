@@ -20,7 +20,7 @@ inline QString playerConfigFile() {
 // Merge old installs without replacing a setting or component already installed at its new path.
 inline void migrateEntry(const QString &from, const QString &to) {
     QFileInfo source(from);
-    if (!source.exists() || source.isSymLink() || QFileInfo(to).isSymLink()) return;
+    if (!source.exists() || source.isSymLink() || source.isJunction() || QFileInfo(to).isSymLink() || QFileInfo(to).isJunction()) return;
     if (!QDir().mkpath(QFileInfo(to).absolutePath())) return;
     if (!QFileInfo::exists(to) && QDir().rename(from, to)) return;
     if (source.isDir() && QFileInfo(to).isDir()) {

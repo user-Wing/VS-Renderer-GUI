@@ -1,3 +1,4 @@
+#include "runtime/PortableLayout.h"
 #include "agent/AgentInstructions.h"
 
 #include <QDir>
@@ -8,7 +9,6 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
-#include <QStandardPaths>
 #include <QStringDecoder>
 #include <QTemporaryDir>
 
@@ -105,7 +105,7 @@ bool metadata(const QString &path, const QString &fallback, QJsonObject *result,
 
 AgentInstructions::AgentInstructions(const QString &rootDirectory, QObject *parent) : QObject(parent)
 {
-    root_ = QDir::cleanPath(rootDirectory.isEmpty() ? QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath("agent") : QFileInfo(rootDirectory).absoluteFilePath());
+    root_ = QDir::cleanPath(rootDirectory.isEmpty() ? vsr::configFile("agent") : QFileInfo(rootDirectory).absoluteFilePath());
     if (QDir().mkpath(QDir(root_).filePath("skills")) && !QFileInfo::exists(globalPromptPath())) {
         QFile file(globalPromptPath());
         if (file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) file.write(defaultPrompt.toUtf8());

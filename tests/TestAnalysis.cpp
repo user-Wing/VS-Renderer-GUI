@@ -321,8 +321,7 @@ private slots:
         QCoreApplication::setOrganizationName("VSRendererTests");
         QCoreApplication::setApplicationName("CommunityRichEditorFixture");
         QStandardPaths::setTestModeEnabled(true);
-        const auto draft = QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation))
-            .filePath("community-post-draft.json");
+        const auto draft = vsr::configFile("community-post-draft.json");
         const auto restore = qScopeGuard([&] {
             QFile::remove(draft);
             QSettings().remove("community");
@@ -425,8 +424,7 @@ private slots:
         QCoreApplication::setOrganizationName("VSRendererTests");
         QCoreApplication::setApplicationName("CommunityWriteFixture");
         QStandardPaths::setTestModeEnabled(true);
-        const auto draft = QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation))
-            .filePath("community-post-draft.json");
+        const auto draft = vsr::configFile("community-post-draft.json");
         const auto restore = qScopeGuard([&] {
             QFile::remove(draft);
             QCoreApplication::setOrganizationName(organization);
@@ -630,6 +628,27 @@ private slots:
         auto *hint=window.findChild<QLabel *>("rendererFrameBoundaryHint");QVERIFY(hint);QCOMPARE(hint->text(),QStringLiteral("精确帧通过源帧号实现"));QVERIFY(!hint->wordWrap());
         const auto visible=page->grab().toImage();visible.save(QDir(QCoreApplication::applicationDirPath()).filePath("startup-renderer-background.png"));
         QCOMPARE(visible.pixelColor(hint->mapTo(page,QPoint(hint->width()-3,hint->height()/2))*visible.devicePixelRatio()),QColor("#0fe621"));
+    }
+    void projectScriptsRequireConsent(){
+        QTemporaryDir temp;
+        MainWindow window;
+        const auto original=window.projectSnapshot();
+        for(const auto &field:{"presetScript","preset"}){
+            const QJsonObject route{{field,QStringLiteral("external.vpy")}};
+            const QJsonObject data{{"schemaVersion",3},{"routes",QJsonArray{route}}};
+            for(bool recovery:{false,true}){
+                QFile file(temp.filePath("external.vsr.json"));QVERIFY(file.open(QIODevice::WriteOnly));
+                file.write(QJsonDocument(recovery?QJsonObject{{"project",data}}:data).toJson());file.close();
+                bool prompted=false;
+                QTimer::singleShot(0,&window,[&]{
+                    auto *box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+                    if(box){prompted=box->text().contains("Python") && box->defaultButton()==box->button(QMessageBox::Cancel);box->reject();}
+                });
+                QVERIFY(!(recovery?window.restoreProjectSnapshot(file.fileName()):window.openProjectFrom(file.fileName())));
+                QVERIFY(prompted);
+                QCOMPARE(window.projectSnapshot(),original);
+            }
+        }
     }
     void projectRecoveryAndFrameInputs(){
         QTemporaryDir temp;const auto old=qgetenv("VSR_RECOVERY_ROOT");qputenv("VSR_RECOVERY_ROOT",temp.path().toUtf8());const auto restore=qScopeGuard([&]{qputenv("VSR_RECOVERY_ROOT",old);});
@@ -1420,7 +1439,7 @@ private slots:
         QVERIFY(rendered.pixelColor(8, 8).red() > 220);
         window.sourcePlayer_->setView(1, 0, 0);
         window.processedPlayer_->setView(1, 0, 0);
-        QFile preview(QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)).filePath("preview.vpy"));
+        QFile preview(vsr::configFile("cache/preview.vpy"));
         QVERIFY(preview.open(QIODevice::ReadOnly));const auto previewScript=preview.readAll();preview.close();
         QVERIFY(!previewScript.contains(".Shader(clip"));
         // ExportWindow uses currentScript(source); preview extraction must not mutate that graph/script.

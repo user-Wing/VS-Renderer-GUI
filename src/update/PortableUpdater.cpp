@@ -1,3 +1,4 @@
+#include "runtime/PortableLayout.h"
 #include "update/PortableUpdater.h"
 #include <QApplication>
 #include <QCryptographicHash>
@@ -29,6 +30,7 @@ QString tool(const QString &name) { return QDir(QCoreApplication::applicationDir
 bool validVersion(const QString &v) { return QRegularExpression("^\\d+(?:\\.\\d+){1,3}$").match(v).hasMatch(); }
 }
 PortableUpdater::PortableUpdater(QWidget *parent) : QDialog(parent), network_(new QNetworkAccessManager(this)), process_(new QProcess(this)) {
+    QDir().mkpath(configFile("temp"));
     setObjectName("portableUpdater");setWindowTitle(tr("软件更新"));resize(570,220);
     auto *layout=new QVBoxLayout(this);status_=new QLabel(tr("当前版本：%1").arg(VSR_VERSION),this);status_->setWordWrap(true);layout->addWidget(status_);
     progress_=new QProgressBar(this);progress_->hide();layout->addWidget(progress_);
@@ -76,13 +78,13 @@ void PortableUpdater::finishCheck() {
     status_->setText(tr("发现版本 %1 · 完整包 %2 MiB").arg(selected_.version).arg(selected_.size/1048576.0,0,'f',1));action_->setText(tr("下载并验证完整更新"));
 }
 void PortableUpdater::fail(const QString &message) {
-    busy_=false;archive_.reset();hash_.reset();progress_->hide();action_->setEnabled(true);status_->setText(tr("更新失败：%1").arg(message));emit failed(message);
+    busy_=false;archive_.reset();hash_.reset();work_.reset();payload_.clear();progress_->hide();action_->setEnabled(true);status_->setText(tr("更新失败：%1").arg(message));emit failed(message);
 }
 void PortableUpdater::prepare(const PortableRelease &release) {
     if(busy_)return;
     if(!QRegularExpression("^[a-fA-F0-9]{64}$").match(release.sha256).hasMatch() || release.size<=0 || (release.url.scheme()!="https" && release.url.scheme()!="http")){fail(tr("更新包缺少有效大小或 SHA-256，停止安装。"));return;}
     for(const auto &name:QStringList{"aria2-next.exe","7z.exe","7z.dll","apply-update.ps1"})if(!QFileInfo::exists(tool(name))){fail(tr("缺少更新工具：%1").arg(name));return;}
-    selected_=release;payload_.clear();downloadedArchive_.clear();cancelled_=false;work_=std::make_unique<QTemporaryDir>(QDir::tempPath()+"/vs-gui-update-XXXXXX");if(!work_->isValid()){fail(tr("无法创建更新暂存目录。"));return;}
+    selected_=release;payload_.clear();downloadedArchive_.clear();cancelled_=false;work_=std::make_unique<QTemporaryDir>(configFile("temp/vs-gui-update-XXXXXX"));if(!work_->isValid()){fail(tr("无法创建更新暂存目录。"));return;}
     busy_=true;action_->setEnabled(false);progress_->setRange(0,100);progress_->setValue(0);progress_->show();status_->setText(tr("正在下载版本 %1…").arg(release.version));
     process_->disconnect(this);
     connect(process_,&QProcess::readyReadStandardOutput,this,[this]{const auto text=QString::fromLocal8Bit(process_->readAllStandardOutput());const auto match=QRegularExpression("\\((\\d+)%\\)").match(text);if(match.hasMatch())progress_->setValue(match.captured(1).toInt());});
@@ -103,7 +105,7 @@ void PortableUpdater::prepareLocal(const PortableRelease &release,const QString 
     if(busy_)return;
     if(!newer(release.version,VSR_VERSION)){fail(tr("本体只允许安装更高版本；下载缓存保留，不会降级。"));return;}
     if(!QRegularExpression("^[a-fA-F0-9]{64}$").match(release.sha256).hasMatch() || release.size<=0 || QFileInfo(path).size()!=release.size){fail(tr("缓存更新包大小或 SHA-256 无效"));return;}
-    selected_=release;payload_.clear();downloadedArchive_=QFileInfo(path).absoluteFilePath();cancelled_=false;work_=std::make_unique<QTemporaryDir>(QDir::tempPath()+"/vs-gui-update-XXXXXX");if(!work_->isValid() || !QFile::copy(path,work_->filePath("update.7z"))){fail(tr("无法准备本地更新包"));return;}
+    selected_=release;payload_.clear();downloadedArchive_=QFileInfo(path).absoluteFilePath();cancelled_=false;work_=std::make_unique<QTemporaryDir>(configFile("temp/vs-gui-update-XXXXXX"));if(!work_->isValid() || !QFile::copy(path,work_->filePath("update.7z"))){fail(tr("无法准备本地更新包"));return;}
     archive_=std::make_unique<QFile>(work_->filePath("update.7z"));if(!archive_->open(QIODevice::ReadOnly)){fail(archive_->errorString());return;}busy_=true;action_->setEnabled(false);progress_->setRange(0,100);progress_->show();hash_=std::make_unique<QCryptographicHash>(QCryptographicHash::Sha256);verifyChunk();
 }
 bool PortableUpdater::safeArchiveListing(const QString &listing) {
@@ -157,7 +159,7 @@ void PortableUpdater::install() {
     installer.setProgram("powershell.exe");QStringList arguments{"-NoProfile","-ExecutionPolicy","Bypass","-WindowStyle","Hidden","-File",helper,"-ParentPid",QString::number(QCoreApplication::applicationPid()),"-Source",payload_,"-Target",QCoreApplication::applicationDirPath(),"-Launch",QFileInfo(QCoreApplication::applicationFilePath()).fileName()};
     if(!downloadedArchive_.isEmpty())arguments<<"-DownloadedArchive"<<downloadedArchive_<<"-ArchiveSha256"<<selected_.sha256;
     installer.setArguments(arguments);
-    installer.setWorkingDirectory(work_->path());if(!installer.startDetached()){fail(tr("无法启动更新安装。"));return;}
+    installer.setWorkingDirectory(QFileInfo(programRoot()).absolutePath());if(!installer.startDetached()){fail(tr("无法启动更新安装。"));return;}
 #ifdef Q_OS_WIN
     const auto player = QDir(QCoreApplication::applicationDirPath()).filePath("vs-player.exe");
     vspStopStandby(QDir::toNativeSeparators(player).toStdWString().c_str());

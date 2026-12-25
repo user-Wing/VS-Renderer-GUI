@@ -1,6 +1,6 @@
 # VS Renderer / VS Player / VS Cap
 
-![源码版本 1.2.4](https://img.shields.io/badge/source-1.2.4-blue) ![Windows x64](https://img.shields.io/badge/platform-Windows_x64-blue) ![MIT](https://img.shields.io/badge/license-MIT-green)
+![源码版本 1.2.5](https://img.shields.io/badge/source-1.2.5-blue) ![Windows x64](https://img.shields.io/badge/platform-Windows_x64-blue) ![MIT](https://img.shields.io/badge/license-MIT-green)
 
 Windows 上的视频处理与播放工具，基于 C++20 / Qt Widgets：用 **VS Renderer** 编排 VapourSynth 滤镜、比较画面并导出，用 **VS Player** 播放视频、音频和图片（含 LibRaw 相机 RAW），用 **VSCap** 截图与标注。
 
@@ -35,9 +35,11 @@ VS增强需使用配套Native内核；旧内核无法保留新增帧信息时会
 | 分发形式 | 功能与运行要求 |
 | --- | --- |
 | Full | Renderer、Player、VSCap、VS 滤镜及完整编辑/可选后端；以所下载包的组件清单为准 |
-| 单文件 `VS-Player.exe` | 独立播放器，支持内置 MoeSR-50K、Anime4K A CNN、AFast CNN、AFast 1X 及各自的额外增强档、D3D11/Jinc、兼容 GLSL/HLSL 导入、音视频字幕及图片查看；在程序旁临时解包，设置保存在外置 `config/player.ini`；需要外置 FFmpeg shared x64，配置方法见 [安装与更新](docs/portable-updates.md) |
+| 单文件 `VS-Player.exe` | 独立播放器，支持内置 MoeSR-50K、Anime4K A CNN、AFast CNN、AFast 1X 及各自的额外增强档、D3D11/Jinc、兼容 GLSL/HLSL 导入、音视频字幕及图片查看；在程序旁的 `config/temp/` 临时解包，设置保存在外置 `config/player.ini`；需要外置 FFmpeg shared x64，配置方法见 [安装与更新](docs/portable-updates.md) |
 
-Full 和单文件 Player 首次打开后会保留一个预热窗口，并默认登记登录待机。单文件版启动时会在同目录释放 `killvsp.exe`，手动更新前可双击它结束待机。 [关闭待机与更新](docs/portable-updates.md)
+Full 默认在本次登录中保持待机。单文件版默认随窗口退出，启动时检查更新，经确认后才会下载和重启。两项均可在基本设置中调整。两版都需要手动开启 Windows 登录自启。[待机和更新说明](docs/portable-updates.md)
+
+请把程序放在可写目录。设置、历史、恢复快照和缓存集中在 `config` 文件夹。打开含 VPY 脚本的项目或快照时，只对可信来源确认加载。
 
 从 1.0.13 起仅提供 Full 目录与单文件播放器，不再生成 PlayerLite 发行目录。早期 Lite 包仍按其对应说明使用。1.2.X版本大幅调整目录，可能需要重新安装。单文件已接入与完整版一致的 MoeSR 和六档 Anime4K 预设，无需 VapourSynth，可在右键“图像处理 → 上采样滤镜”或设置中选择。
 ## 快速上手
@@ -82,7 +84,7 @@ Full 和单文件 Player 首次打开后会保留一个预热窗口，并默认�
 
 论坛可选择记住登录。应用将会话凭据用当前 Windows 用户的 DPAPI 加密保存，登录密码仅提交给论坛源站。
 
-Agent 来源密钥、MCP 环境变量与请求头保存在当前 Windows 用户的本地加密配置中；对话、技能、全局指令和子任务记录保存在应用数据目录，发送时会交给所选端点。MCP 通过用户连接的外部服务扩展能力，查询子任务与允许修改的子任务分别调度；来源及凭证导出范围见 [Agent 数据说明](docs/agent.md#数据与兼容边界)。
+Agent 来源密钥、MCP 环境变量与请求头保存在当前 Windows 用户的本地加密配置中；对话、技能、全局指令和子任务记录保存在程序旁的 `config/agent/`，发送时会交给所选端点。MCP 通过用户连接的外部服务扩展能力，查询子任务与允许修改的子任务分别调度；来源及凭证导出范围见 [Agent 数据说明](docs/agent.md#数据与兼容边界)。
 
 OpenNGU 本地模型支持 BT.709 SDR 上采样，主直通优先 OpenNGU，第二上采样默认 Jinc；Renderer 主预览与图像分析比对页也可选择 OpenNGU 放大，缩小默认回退 D3D11 原生直通。使用方法见 [Player](docs/player.md) 与 [Renderer](docs/renderer.md)。1.2.1 的 Full 压缩包和单文件播放器均随附 OpenNGU。
 

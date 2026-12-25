@@ -1,3 +1,4 @@
+#include "runtime/PortableLayout.h"
 #include "render/ShaderPackage.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -12,7 +13,6 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
-#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <windows.h>
 #include <d3dcompiler.h>
@@ -279,7 +279,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
     stream.writeRawData(bytes.constData() + 12, bytes.size() - 12);
     putPass(stream, composite);
     if (!validCache(combined)) return {{}, "Invalid spatial shader package."};
-    const auto directory = cacheDirectory.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/hlsl" : cacheDirectory;
+    const auto directory = cacheDirectory.isEmpty() ? vsr::configFile("cache/hlsl") : cacheDirectory;
     if (!QDir().mkpath(directory)) return {{}, "Cannot create shader cache."};
     const auto name = QString::fromLatin1(QCryptographicHash::hash(combined, QCryptographicHash::Sha256).toHex()) + "-regions.vsrhlsl";
     const auto path = QDir(directory).filePath(name);
@@ -321,7 +321,7 @@ float4 main(float4 position:SV_Position):SV_Target {
     QDataStream original(bytes.mid(8,4));original.setByteOrder(QDataStream::LittleEndian);quint32 count=0;original>>count;
     if(count+stages.size()>128)return {{},"Too many combined shader passes."};
     QByteArray combined;QDataStream header(&combined,QIODevice::WriteOnly);header.setByteOrder(QDataStream::LittleEndian);header.writeRawData("VSRHLSL1",8);header<<quint32(count+stages.size());combined+=bytes.mid(12);combined+=tail;
-    const auto directory=cacheDirectory.isEmpty()?QStandardPaths::writableLocation(QStandardPaths::CacheLocation)+"/hlsl":cacheDirectory;
+    const auto directory=cacheDirectory.isEmpty()?vsr::configFile("cache/hlsl"):cacheDirectory;
     if(!QDir().mkpath(directory))return {{},"Cannot create shader cache."};
     const auto path=QDir(directory).filePath(QString::fromLatin1(QCryptographicHash::hash(combined,QCryptographicHash::Sha256).toHex())+"-post.vsrhlsl");
     if(read(path)==combined)return {path,{}};
@@ -334,7 +334,7 @@ ShaderPackageResult ShaderPackage::prepare(const QString &sourcePath,const QStri
         QDir directory(QFileInfo(sourcePath).absolutePath());
         while(!QFileInfo::exists(directory.filePath("mpv-shaders.7z"))){if(!directory.cdUp())return {{},"Cannot find shader: "+sourcePath};}
         const auto archive=directory.filePath("mpv-shaders.7z"),member=directory.relativeFilePath(sourcePath);
-        const auto root=cacheDirectory.isEmpty()?QStandardPaths::writableLocation(QStandardPaths::CacheLocation)+"/hlsl":cacheDirectory;
+        const auto root=cacheDirectory.isEmpty()?vsr::configFile("cache/hlsl"):cacheDirectory;
         const auto output=QDir(root).filePath("bundled/"+QString::fromLatin1(QCryptographicHash::hash(read(archive),QCryptographicHash::Sha256).toHex())+"/"+member);
         QDir().mkpath(QFileInfo(output).absolutePath());
         if(!QFileInfo::exists(output))for(const auto &suffix:QStringList{"",".vsrhlsl",".vsrhlsl.json"}){
@@ -359,7 +359,7 @@ ShaderPackageResult ShaderPackage::prepare(const QString &sourcePath,const QStri
     const auto metadata=QJsonDocument::fromJson(read(packaged+".json")).object();
     if(!sourcePath.startsWith(':') && QStringList{"luma-main-prekernel-v7","luma-main-prekernel-params-v8"}.contains(metadata.value("semantics").toString()) && metadata.value("sha256").toString()==QString::fromLatin1(QCryptographicHash::hash(source,QCryptographicHash::Sha256).toHex()) && validCache(read(packaged))){result.packagePath=packaged;return result;}
     if(sourcePath.startsWith(':') && metadata.value("sha256").toString()==QString::fromLatin1(QCryptographicHash::hash(source,QCryptographicHash::Sha256).toHex()) && validCache(read(packaged))){
-        const auto cache=cacheDirectory.isEmpty()?QStandardPaths::writableLocation(QStandardPaths::CacheLocation)+"/hlsl":cacheDirectory;
+        const auto cache=cacheDirectory.isEmpty()?vsr::configFile("cache/hlsl"):cacheDirectory;
         const auto path=QDir(cache).filePath(metadata.value("sha256").toString()+".vsrhlsl");const auto bytes=read(packaged);
         if(!QDir().mkpath(cache) || (read(path)!=bytes && !write(path,bytes)))return {{},"Cannot materialize bundled shader."};return {path,{}};
     }
@@ -368,7 +368,7 @@ ShaderPackageResult ShaderPackage::prepare(const QString &sourcePath,const QStri
     QCryptographicHash hash(QCryptographicHash::Sha256);hash.addData("VSR-HLSL-1.0.17-format1-main-prekernel-native-multipass-params-v8");hash.addData(suffix.toUtf8());hash.addData(source);
     if(!native){hash.addData(read(glslc));hash.addData(read(cross));}
     wchar_t compilerPath[MAX_PATH]{};if(GetModuleFileNameW(GetModuleHandleW(L"d3dcompiler_47.dll"),compilerPath,MAX_PATH))hash.addData(read(QString::fromWCharArray(compilerPath)));
-    const auto cache=cacheDirectory.isEmpty()?QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)).filePath("hlsl"):cacheDirectory;
+    const auto cache=cacheDirectory.isEmpty()?vsr::configFile("cache/hlsl"):cacheDirectory;
     if(!QDir().mkpath(cache)){result.error="Cannot create shader cache: "+cache;return result;}
     const auto path=QDir(cache).filePath(QString::fromLatin1(hash.result().toHex())+".vsrhlsl");
     const auto existing=read(path);

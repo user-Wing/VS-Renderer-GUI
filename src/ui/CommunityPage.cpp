@@ -44,7 +44,6 @@
 #include <QStackedWidget>
 #include <QStyledItemDelegate>
 #include <QTabBar>
-#include <QStandardPaths>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
@@ -804,8 +803,7 @@ struct CommunityPage::Impl {
 
     QString draftPath() const
     {
-        return QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation))
-            .filePath("community-post-draft.json");
+        return vsr::configFile("community-post-draft.json");
     }
 
     void saveDraft()

@@ -115,6 +115,7 @@ ExportWindow::ExportWindow() : QWidget(nullptr, Qt::Window)
     form->addWidget(sourceLabel_);
     commandAdvice_ = new QPlainTextEdit(settings);
     commandAdvice_->setObjectName("exportCommandAdvice");
+    commandAdvice_->setAccessibleName(QStringLiteral("VSR导出警告"));
     commandAdvice_->setReadOnly(true);
     commandAdvice_->setMaximumHeight(104);
     commandAdvice_->hide();
@@ -122,7 +123,10 @@ ExportWindow::ExportWindow() : QWidget(nullptr, Qt::Window)
     adviceTimer_ = new QTimer(this);
     adviceTimer_->setSingleShot(true);
     adviceTimer_->setInterval(300);
-    connect(command_, &QPlainTextEdit::textChanged, adviceTimer_, qOverload<>(&QTimer::start));
+    connect(command_, &QPlainTextEdit::textChanged, this, [this] {
+        failedJob_.reset();
+        adviceTimer_->start();
+    });
     connect(adviceTimer_, &QTimer::timeout, this, &ExportWindow::updateCommandAdvice);
     auto *outputRow = new QHBoxLayout;
     singleOutput_ = new QLineEdit(settings);
@@ -237,6 +241,10 @@ ExportWindow::ExportWindow() : QWidget(nullptr, Qt::Window)
     connect(stop, &QPushButton::clicked, this, [this] {
         for (auto *item : table_->selectedItems()) stopJob(jobFor(item));
     });
+    connect(table_, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item) {
+        failedJob_ = jobFor(item);
+        adviceTimer_->start();
+    });
     connect(table_->model(),&QAbstractItemModel::rowsMoved,this,[this]{QJsonArray ids;for(int row=0;row<table_->topLevelItemCount();++row){const auto j=jobFor(table_->topLevelItem(row));if(j)ids.append(j->id);}exportjobs::write(QDir(exportjobs::root()).filePath("order.json"),{{"ids",ids}});});
     auto *poll=new QTimer(this);poll->setInterval(750);connect(poll,&QTimer::timeout,this,&ExportWindow::syncWorker);poll->start();
     syncWorker();
@@ -250,6 +258,7 @@ void ExportWindow::setCurrentSource(const QString &source)
 {
     if (currentSource_ == source) return;
     currentSource_ = source;
+    failedJob_.reset();
     sourceStreams_ = {};
     sourceLabel_->setText(QStringLiteral("当前文件：%1").arg(source));
     singleOutput_->setText(source.isEmpty() ? QString() : outputPath(source, {}, true));
@@ -306,6 +315,9 @@ void ExportWindow::updateCommandAdvice()
             if (!encoderChecks_.value(key).isEmpty()) messages << encoderChecks_.value(key);
         }
     }
+    if (const auto job = failedJob_.lock(); job && job->state == State::Failed)
+        messages.prepend(QStringLiteral("%1：%2").arg(job->item->text(0), job->item->toolTip(1)));
+    if (!messages.isEmpty()) messages.prepend(QStringLiteral("VSR导出警告"));
     commandAdvice_->setPlainText(messages.join('\n'));
     commandAdvice_->setVisible(!messages.isEmpty());
 }
@@ -475,6 +487,10 @@ void ExportWindow::syncWorker(){
         const auto dir=QDir(exportjobs::root()).filePath(id);const auto m=exportjobs::read(QDir(dir).filePath("job.json"));if(m.isEmpty())continue;
         auto st=exportjobs::read(QDir(dir).filePath("status.json"));const auto state=st["state"].toString("waiting");
         std::shared_ptr<Job> job;for(const auto &j:jobs_)if(j->id==id){job=j;break;}
+        if (job && (state == "failed") != (job->state == State::Failed)) {
+            if (state == "failed") failedJob_ = job;
+            adviceTimer_->start();
+        }
         if(st["hidden"].toBool()){if(job){jobs_.remove(job->item->data(0,Qt::UserRole).toULongLong());delete job->item;}continue;}
         if(!job){job=std::make_shared<Job>();job->id=id;job->directory=dir;job->source=m["source"].toString();job->output=m["output"].toString();job->sourceKey=pathKey(job->source);job->outputKey=pathKey(job->output);job->inputKeys=exportjobs::strings(m["inputs"]);job->item=new QTreeWidgetItem(table_,{QFileInfo(job->output).fileName()});job->item->setData(0,Qt::UserRole,QVariant::fromValue(++nextId_));jobs_[nextId_]=job;}
         job->state=state=="running"?State::Running:state=="paused"?State::Paused:state=="stopping"?State::Stopping:state=="completed"?State::Completed:state=="failed"?State::Failed:state=="stopped"?State::Stopped:State::Waiting;

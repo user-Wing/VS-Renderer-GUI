@@ -32,7 +32,6 @@
 #include <QSaveFile>
 #include <QSettings>
 #include <QSlider>
-#include <QStandardPaths>
 #include <QStyledItemDelegate>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -407,7 +406,7 @@ void MainWindow::openPreviewInPlayer(int route)
         }
         const auto bytes = result.script.toUtf8();
         const auto hash = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
-        const QDir directory(QStandardPaths::writableLocation(QStandardPaths::CacheLocation));
+        const QDir directory(vsr::configFile("cache"));
         if (!QDir().mkpath(directory.path())) { setStatus(QStringLiteral("无法创建预览缓存。"), true); return; }
         const auto path = directory.filePath("player-preview-" + hash + ".vpy");
         QSaveFile file(path);

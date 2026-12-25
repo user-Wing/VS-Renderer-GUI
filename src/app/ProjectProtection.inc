@@ -1,4 +1,5 @@
 // Included once by MainWindow.cpp: project persistence is independent of playback.
+#include "runtime/PortableLayout.h"
 #include "app/RenderRoute.h"
 #include "graph/PresetStore.h"
 #include "ui/CompareView.h"
@@ -17,7 +18,6 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSaveFile>
-#include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
 #include <QUuid>
@@ -27,7 +27,7 @@ QDir recoveryDirectory()
 {
     const auto override = qEnvironmentVariable("VSR_RECOVERY_ROOT");
     return QDir(override.isEmpty()
-        ? QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)).filePath("VSRenderer/recovery")
+        ? vsr::configFile("recovery")
         : override);
 }
 
@@ -36,6 +36,24 @@ bool hasProjectSnapshot(const QJsonObject &root)
     const int version = root.value("schemaVersion").toInt();
     return version >= 1 && version <= 3 &&
         (root.value("routes").isArray() || root.value("nodes").isArray() || root.value("timeGroups").isArray());
+}
+
+bool confirmProjectScripts(QWidget *parent, const QJsonObject &root, const QString &path)
+{
+    auto routes = root.value("routes").toArray();
+    if (routes.isEmpty()) routes.append(root);
+    for (const auto &item : routes) {
+        const auto route = item.toObject();
+        if (!route.contains("presetScript") && route.value("preset").toString().isEmpty()) continue;
+        QMessageBox prompt(QMessageBox::Warning, QObject::tr("信任此项目中的脚本？"),
+            QObject::tr("项目包含或引用 VPY 脚本。加载和预览时，Python 代码可用当前用户权限读写文件、运行程序。仅在信任来源时继续。"),
+            QMessageBox::Yes | QMessageBox::Cancel, parent);
+        prompt.setTextFormat(Qt::PlainText);
+        prompt.setInformativeText(QDir::toNativeSeparators(path));
+        prompt.setDefaultButton(QMessageBox::Cancel);
+        return prompt.exec() == QMessageBox::Yes;
+    }
+    return true;
 }
 }
 
@@ -48,7 +66,7 @@ bool MainWindow::applyProjectSnapshot(const QJsonObject &root, bool reloadSource
     auto entries=root.value("routes").toArray();if(entries.isEmpty())entries.append(root);if(entries.size()>3)return false;
     QList<RouteState> prepared;
     for(int i=0;i<entries.size();++i){const auto e=entries[i].toObject();RouteState r;r.groups=PresetStore::timeGroups(e);r.preset=e.value("preset").toString();
-        if(e.contains("presetScript")){const auto bytes=e.value("presetScript").toString().toUtf8();const auto folder=QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)).filePath("VSRenderer/project-scripts");QDir().mkpath(folder);const auto filePath=QDir(folder).filePath(QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex())+".vpy");QSaveFile file(filePath);if(!file.open(QIODevice::WriteOnly)||file.write(bytes)!=bytes.size()||!file.commit()){setStatus(QStringLiteral("项目内嵌VPY恢复失败；当前项目保持不变。"),true);return false;}r.preset=filePath;}
+        if(e.contains("presetScript")){const auto bytes=e.value("presetScript").toString().toUtf8();const auto folder=QDir::temp().filePath("project-scripts");QDir().mkpath(folder);const auto filePath=QDir(folder).filePath(QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex())+".vpy");QSaveFile file(filePath);if(!file.open(QIODevice::WriteOnly)||file.write(bytes)!=bytes.size()||!file.commit()){setStatus(QStringLiteral("项目内嵌VPY恢复失败；当前项目保持不变。"),true);return false;}r.preset=filePath;}
         r.visible=e.value("visible").toBool(true);prepared.append(r);
     }
     projectApplying_=true;removeDifferenceRoutes();additionalRoutes_.clear();while(routes_.size()>1){compareView_->removeProcessedPane(routes_.size()-1);routes_.removeLast();}routes_=prepared;for(int i=1;i<routes_.size();++i)createAdditionalRoute();
@@ -86,6 +104,7 @@ bool MainWindow::openProjectFrom(const QString &path, QString *error){
     const auto root=document.object();
     if(!hasProjectSnapshot(root)){if(error)*error=QStringLiteral("不是有效的 VS Renderer 项目。");return false;}
     const auto compatibility=PresetStore::compatibilityError(root);if(!compatibility.isEmpty()){if(error)*error=compatibility;return false;}
+    if(!confirmProjectScripts(this,root,path)){if(error)*error=tr("已取消打开项目。");return false;}
     if(!applyProjectSnapshot(root)){if(error)*error=QStringLiteral("项目恢复失败。");return false;}
     projectPath_=path;savedProject_=projectSnapshot();projectHistory_={savedProject_};projectHistoryIndex_=0;setWindowModified(false);QFile::remove(recoveryPath_);return true;
 }
@@ -133,7 +152,7 @@ bool MainWindow::restoreProjectSnapshot(const QString &path)
         setStatus(QStringLiteral("这不是可恢复的 VS Renderer 快照。"), true);
         return false;
     }
-    if (!confirmProjectReplacement() || !applyProjectSnapshot(snapshot, true))
+    if (!confirmProjectScripts(this, snapshot, path) || !confirmProjectReplacement() || !applyProjectSnapshot(snapshot, true))
         return false;
 
     projectPath_.clear();

@@ -9,6 +9,17 @@ $ErrorActionPreference='Stop'
 $installRoot=(Resolve-Path -LiteralPath $Target).Path.TrimEnd('\')
 $planRoot=Split-Path -Parent (Resolve-Path -LiteralPath $Plan).Path
 $log=Join-Path $planRoot 'component-install.log'
+$managed = (Split-Path -Parent $planRoot) -eq (Join-Path $installRoot 'config\temp') -and
+    (Split-Path -Leaf $planRoot) -match '^components-[a-zA-Z0-9]{6}$' -and
+    (Split-Path -Leaf $Plan) -eq 'install-plan.json'
+$rolledBack=$false
+if ($managed) {
+    foreach ($directory in @($installRoot,(Join-Path $installRoot 'config'),(Split-Path -Parent $planRoot),$planRoot)) {
+        if ((Get-Item -LiteralPath $directory).Attributes -band [IO.FileAttributes]::ReparsePoint) {throw 'Staging junction rejected'}
+    }
+    $log=Join-Path $installRoot 'config\component-install.log'
+    $env:TEMP=$env:TMP=Split-Path -Parent $planRoot
+}
 $changes=@()
 $packedRoots=@()
 $committed=$false
@@ -24,7 +35,7 @@ try {
     $entries=Get-Content -LiteralPath $Plan -Raw | ConvertFrom-Json
     $destinations=@{'NCNN'='tools\ncnn';'ffmpeg'='.';'mkvtoolnix'='tools\mkvtoolnix';'MadVR'='tools\madvr09217';'LAV-Filters'='tools\lav';'aria2-next'='tools\aria2-next';'AI-Subtitles'='tools\ai-subtitles';'mpv-shaders'='shaders'}
     $programs=@{'NCNN'='models.json';'ffmpeg'='ffmpeg.exe';'mkvtoolnix'='mkvmerge.exe';'MadVR'='madVR64.ax';'LAV-Filters'='LAVVideo.ax';'aria2-next'='aria2-next.exe';'AI-Subtitles'='ai-subtitles.json';'mpv-shaders'='mpv-shaders.7z'}
-    if (!$entries.Count) {throw 'Empty component plan'}
+    if (!@($entries).Count) {throw 'Empty component plan'}
     foreach($entry in $entries){
         if (!$destinations.ContainsKey($entry.id) -or $entry.version -notmatch '^\d+(\.\d+){0,3}$') {throw 'Invalid component identity/version'}
         $sourceRoot=(Resolve-Path -LiteralPath $entry.source).Path.TrimEnd('\')
@@ -111,6 +122,12 @@ try {
 }catch{
     [Console]::Error.WriteLine(($_ | Out-String))
     if(!$committed){for($index=$changes.Count-1;$index -ge 0;$index--){$change=$changes[$index];if($change.Existed){Copy-Item -LiteralPath $change.Backup -Destination $change.Destination -Force}else{if(Test-Path -LiteralPath $change.Destination){Remove-Item -LiteralPath $change.Destination -Force}}}}
+    $rolledBack=$true
     $_ | Out-String | Set-Content -LiteralPath $log -Encoding utf8
     exit 1
+}finally{
+    if ($managed -and ($committed -or $rolledBack) -and
+        !(Get-ChildItem -LiteralPath $planRoot -Recurse -Force | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | Select-Object -First 1)) {
+        Remove-Item -LiteralPath $planRoot -Recurse -Force
+    }
 }

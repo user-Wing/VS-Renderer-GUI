@@ -1,4 +1,5 @@
 #pragma once
+#include "runtime/PortableLayout.h"
 #include "backend/ExportPipeline.h"
 #include <QCoreApplication>
 #include <QDir>
@@ -10,14 +11,14 @@
 #include <QLockFile>
 #include <QProcess>
 #include <QSaveFile>
-#include <QStandardPaths>
 #include <QTimer>
 #include <QUuid>
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <memory>
 
 namespace vsr::exportjobs {
-inline QString root() { const auto override=qEnvironmentVariable("VSR_EXPORT_ROOT");return override.isEmpty()?QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)).filePath("VSRenderer/export-jobs"):override; }
+inline QString root() { const auto override=qEnvironmentVariable("VSR_EXPORT_ROOT");return override.isEmpty()?vsr::configFile("export-jobs"):override; }
 inline QJsonObject read(const QString &path) {QFile f(path);if(!f.open(QIODevice::ReadOnly)||f.size()>8*1024*1024)return {};return QJsonDocument::fromJson(f.readAll()).object();}
 inline bool write(const QString &path,const QJsonObject &o) {QSaveFile f(path);const auto bytes=QJsonDocument(o).toJson();return f.open(QIODevice::WriteOnly)&&f.write(bytes)==bytes.size()&&f.commit();}
 inline QStringList strings(const QJsonValue &v){QStringList s;for(const auto &x:v.toArray())s<<x.toString();return s;}
@@ -40,6 +41,7 @@ inline bool busy(const QString &s){return s=="waiting"||s=="running"||s=="paused
 // Owns BOTH producer and consumer, their pipe and frozen scripts. No UI parent
 // process, temporary directory lifetime or GUI event loop participates in encoding.
 class Worker final : public QObject {
+    QElapsedTimer idle_;
     QString base_,active_;ExportPipeline pipeline_;QJsonObject status_;QTimer timer_;bool queuePaused_=false;
     void persist(){if(!active_.isEmpty()){status_["updated"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);status_["workerPid"]=double(QCoreApplication::applicationPid());write(QDir(base_).filePath(active_+"/status.json"),status_);}}
     void log(const QString &text){if(active_.isEmpty())return;QFile f(QDir(base_).filePath(active_+"/worker.log"));if(f.open(QIODevice::Append)&&f.size()<16*1024*1024)f.write((text+'\n').toUtf8());}
@@ -56,6 +58,7 @@ public:
         timer_.setInterval(500);connect(&timer_,&QTimer::timeout,this,[this]{tick();});timer_.start();QTimer::singleShot(0,this,[this]{tick();});
     }
     void tick(){
+        bool pending=false;
         for(const auto &id:jobs(base_)){
             const QDir dir(QDir(base_).filePath(id));auto s=id==active_?status_:read(dir.filePath("status.json"));
             if(s.isEmpty())s={{"state","waiting"},{"frames",0},{"microseconds",0}};
@@ -73,12 +76,21 @@ public:
                 write(dir.filePath("status.json"),s);QFile::remove(dir.filePath(file));
             }
             if(id==active_){status_=s;persist();continue;}
-            if(!active_.isEmpty()||queuePaused_||s["hidden"].toBool()||s["state"]!="waiting")continue;
+            if(!active_.isEmpty()||s["hidden"].toBool()||s["state"]!="waiting")continue;
+            if(queuePaused_){pending=true;continue;}
             const auto m=read(dir.filePath("job.json"));if(m.isEmpty())continue;
             active_=id;status_=s;status_["state"]="running";status_["duration"]=m["duration"];status_["started"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);persist();
-            if(!pipeline_.start(plan(m["plan"].toObject())) && !active_.isEmpty()){status_["state"]="failed";status_["message"]="无法启动编码进程；请检查worker.log与依赖。";persist();active_.clear();}
+            auto current=plan(m["plan"].toObject());
+            // A moved portable queue still owns its adjacent frozen script.
+            for(auto &arg:current.vspipeArguments)
+                if(QFileInfo(arg).fileName()=="export.vpy" && dir.exists("export.vpy"))
+                    arg=QDir::toNativeSeparators(dir.filePath("export.vpy"));
+            if(!pipeline_.start(current) && !active_.isEmpty()){status_["state"]="failed";status_["message"]="无法启动编码进程；请检查worker.log与依赖。";persist();active_.clear();}
         }
         persist();
+        if(!active_.isEmpty() || pending)idle_.invalidate();
+        else if(!idle_.isValid())idle_.start();
+        else if(idle_.hasExpired(10000))QCoreApplication::quit();
     }
 };
 }

@@ -13,7 +13,6 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSettings>
-#include <QStandardPaths>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QCoreApplication>
@@ -45,7 +44,7 @@ BlurayWidget::BlurayWidget(QWidget *parent):QWidget(parent) {
     auto *dest=new QHBoxLayout;dest->addWidget(new QLabel(tr("输出目录"),this));output_=new QLineEdit(vsr::rendererSettings().value("bluray/output").toString(),this);output_->setObjectName("blurayOutput");dest->addWidget(output_,1);auto *pick=new QPushButton(tr("浏览…"),this);dest->addWidget(pick);layout->addLayout(dest);connect(pick,&QPushButton::clicked,this,[this]{const auto dir=QFileDialog::getExistingDirectory(this,tr("MKV 输出目录"),output_->text());if(!dir.isEmpty())output_->setText(dir);});
     auto *tools=new QHBoxLayout;tools->addWidget(new QLabel("mkvmerge",this));auto configuredTool=vsr::rendererSettings().value("bluray/mkvmerge",BlurayCatalog::mkvmerge()).toString();
     const auto managed=QDir::fromNativeSeparators(configuredTool);
-    if(configuredTool=="bundled" || managed==QDir(QCoreApplication::applicationDirPath()).filePath("tools/mkvtoolnix/mkvmerge.exe") || managed.startsWith(QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation)+"/VSRenderer/tools/mkvtoolnix/"))configuredTool=BlurayCatalog::mkvmerge();
+    if(configuredTool=="bundled" || managed==QDir(QCoreApplication::applicationDirPath()).filePath("tools/mkvtoolnix/mkvmerge.exe") || managed.startsWith(vsr::configFile("cache/runtime/mkvtoolnix/")) || managed.contains("/cache/VSRenderer/runtime/mkvtoolnix/",Qt::CaseInsensitive))configuredTool=BlurayCatalog::mkvmerge();
     tool_=new QLineEdit(configuredTool,this);tools->addWidget(tool_,1);auto *browse=new QPushButton(tr("选择工具…"),this);tools->addWidget(browse);layout->addLayout(tools);connect(browse,&QPushButton::clicked,this,[this]{const auto file=QFileDialog::getOpenFileName(this,tr("选择 mkvmerge"),tool_->text(),"mkvmerge (mkvmerge.exe)");if(!file.isEmpty())tool_->setText(file);});
     auto *actions=new QHBoxLayout;auto *preview=new QPushButton(tr("播放所选节目"),this);actions->addWidget(preview);connect(preview,&QPushButton::clicked,this,play);run_=new QPushButton(tr("一键 Remux 所选节目"),this);run_->setObjectName("blurayRemuxStart");actions->addWidget(run_);connect(run_,&QPushButton::clicked,this,&BlurayWidget::remux);stop_=new QPushButton(tr("停止队列"),this);stop_->setEnabled(false);actions->addWidget(stop_);connect(stop_,&QPushButton::clicked,this,[this]{stopped_=true;queue_.clear();process_.terminate();});auto *download=new QPushButton(tr("通过 ModelScope Manager 下载 BD…"),this);actions->addWidget(download);connect(download,&QPushButton::clicked,this,&BlurayWidget::download);actions->addStretch();layout->addLayout(actions);
     status_=new QLabel(tr("请选择 BD 文件夹。支持无加密 BDMV；加密盘、多角度与 BD-J 菜单需另外处理。"),this);status_->setWordWrap(true);layout->addWidget(status_);log_=new QPlainTextEdit(this);log_->setReadOnly(true);log_->setMaximumBlockCount(1500);log_->setMaximumHeight(140);layout->addWidget(log_);

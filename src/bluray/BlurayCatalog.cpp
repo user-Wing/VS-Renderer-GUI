@@ -1,3 +1,4 @@
+#include "runtime/PortableLayout.h"
 #include "runtime/OptionalRuntime.h"
 #include "bluray/BlurayCatalog.h"
 #include <QCoreApplication>
@@ -201,7 +202,7 @@ QString BlurayCatalog::prepare(const BlurayTitle &title, QString *error) {
     QByteArray identity=QByteArray("VSR_BD_CACHE_V3\n")+title.disc.toUtf8()+data;
     for(const auto &clip:title.clips){QFileInfo f(QDir(title.disc).filePath("STREAM/"+clip+".m2ts"));identity+=QByteArray::number(f.size())+QByteArray::number(f.lastModified().toMSecsSinceEpoch());}
     const QString key=QString::fromLatin1(QCryptographicHash::hash(identity,QCryptographicHash::Sha256).toHex());
-    const QDir root(QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)).filePath("bluray/"+key));
+    const QDir root(QDir(vsr::configFile("cache")).filePath("bluray/"+key));
     const QString bdmv=root.filePath("BDMV");
     const QString playlist=bdmv+"/PLAYLIST/00000.mpls";
     if(read(playlist)==data && QFileInfo(bdmv+"/STREAM").isDir() && QFileInfo(bdmv+"/CLIPINF").isDir())return playlist;
@@ -224,7 +225,7 @@ QString BlurayCatalog::playbackInput(const QString &playlist,QString *error) {
     BlurayPlaylist p;if(!parse(read(playlist),&p,error))return {};
     const auto disc=QFileInfo(QFileInfo(playlist).absolutePath()).absolutePath();
     BlurayTitle title;title.disc=disc;title.playlist=playlist;title.itemCount=p.parts.size();for(const auto &part:p.parts){title.clips<<part.clip;title.ticks+=part.out-part.in;}
-    const auto cacheRoot=QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)).filePath("bluray/");
+    const auto cacheRoot=vsr::configFile("cache/bluray/");
     const auto cached=QDir::fromNativeSeparators(playlist).startsWith(QDir::fromNativeSeparators(cacheRoot),Qt::CaseInsensitive)?playlist:prepare(title,error);if(cached.isEmpty())return {};
     const auto bdmv=QFileInfo(QFileInfo(cached).absolutePath()).absolutePath();
     if(p.subpaths || std::any_of(p.parts.begin(),p.parts.end(),[](const auto &part){return part.multiAngle;}))return "bluray:"+QFileInfo(bdmv).absolutePath();
@@ -267,7 +268,7 @@ QJsonObject BlurayCatalog::feedback(const BlurayScan &scan) {
 QString BlurayCatalog::mkvmerge(bool extract) {
     const QDir app(QCoreApplication::applicationDirPath());
     const auto bundled=optionalRuntimeExecutable("mkvtoolnix","mkvmerge.exe",extract);if(!bundled.isEmpty())return bundled;
-    for(const auto &file:QStringList{app.filePath("tools/mkvtoolnix/mkvmerge.exe"),app.filePath("mkvmerge.exe"),QStandardPaths::findExecutable("mkvmerge"),QStringLiteral("C:/PortableSoft/Mkvtoolnix/mkvmerge.exe")})if(QFileInfo(file).isFile())return file;
+    for(const auto &file:QStringList{app.filePath("tools/mkvtoolnix/mkvmerge.exe"),app.filePath("mkvmerge.exe"),QStandardPaths::findExecutable("mkvmerge")})if(QFileInfo(file).isFile())return file;
     return {};
 }
 QString BlurayCatalog::clipPlaybackIssue(const QString &path) {
@@ -286,7 +287,7 @@ QString BlurayCatalog::prepareMenu(const QString &source, QString *error, bool d
     // the menu boots its actual index entry in a separate cache, never the source.
     if(directTopMenu)index.replace(int(offset)+4,12,menu);
     const auto key=QCryptographicHash::hash(source.toUtf8()+index+objects,QCryptographicHash::Sha256).toHex();
-    const QDir root(QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)).filePath("bluray-menu/"+QString::fromLatin1(key)));const auto bdmv=root.filePath("BDMV");QDir().mkpath(bdmv);
+    const QDir root(QDir(vsr::configFile("cache")).filePath("bluray-menu/"+QString::fromLatin1(key)));const auto bdmv=root.filePath("BDMV");QDir().mkpath(bdmv);
     for(const auto &dir:QStringList{"STREAM","CLIPINF","PLAYLIST","AUXDATA","META","BDJO","JAR"})if(QFileInfo(disc+"/"+dir).isDir() && !linkDirectory(bdmv+"/"+dir,disc+"/"+dir)){if(error)*error=QStringLiteral("BD 菜单素材无法建立本地引用，请先下载完整光盘");return {};}
     if(read(bdmv+"/index.bdmv")!=index && !save(bdmv+"/index.bdmv",index)){if(error)*error=QStringLiteral("保存 BD 菜单入口失败");return {};}
     if(read(bdmv+"/MovieObject.bdmv")!=objects && !save(bdmv+"/MovieObject.bdmv",objects)){if(error)*error=QStringLiteral("保存 BD 菜单对象失败");return {};}

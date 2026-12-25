@@ -10,7 +10,6 @@
 #include <QLabel>
 #include <QLibrary>
 #include <QPointer>
-#include <QStandardPaths>
 #include <QTextBrowser>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -291,7 +290,7 @@ struct CommunityWebView::Impl {
             };
         auto done = callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
             IID_ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler, onEnvironment);
-        const auto data = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/community-webview";
+        const auto data = QDir::temp().filePath("community-webview");
         if (FAILED(createEnvironment(nullptr, reinterpret_cast<LPCWSTR>(data.utf16()), nullptr, done.get()))) unavailable();
     }
 

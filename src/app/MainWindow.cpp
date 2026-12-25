@@ -81,7 +81,6 @@
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSplitter>
-#include <QStandardPaths>
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolBar>
@@ -1412,7 +1411,7 @@ QString MainWindow::writePreviewScript(QString *error,const QString &script) con
         if (error) *error = result.errors.join('\n');
         return {};
     }
-    const QString directory = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    const QString directory = vsr::configFile("cache");
     if (!QDir().mkpath(directory)) {
         if (error) *error = QStringLiteral("无法创建脚本缓存目录：%1").arg(directory);
         return {};

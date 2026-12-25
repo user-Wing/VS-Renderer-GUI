@@ -21,24 +21,6 @@ static int exists(const wchar_t *p) {
     return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
-static void releaseStopUtility(HINSTANCE module, const wchar_t *parent) {
-    wchar_t path[4096], pending[4096];
-    if (swprintf_s(path, 4096, L"%ls\\killvsp.exe", parent) < 0 || exists(path)) return;
-    const HRSRC resource = FindResourceW(module, L"KILLVSP", RT_RCDATA);
-    if (!resource) return;
-    const DWORD size = SizeofResource(module, resource);
-    const void *data = LockResource(LoadResource(module, resource));
-    if (!size || !data || swprintf_s(pending, 4096, L"%ls\\killvsp-%lu.tmp", parent, GetCurrentProcessId()) < 0)
-        return;
-
-    const HANDLE output = CreateFileW(pending, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (output == INVALID_HANDLE_VALUE) return;
-    DWORD written = 0;
-    const BOOL complete = WriteFile(output, data, size, &written, NULL) && written == size;
-    CloseHandle(output);
-    if (!complete || !MoveFileW(pending, path)) DeleteFileW(pending);
-}
-
 static const wchar_t *ffmpegFiles[] = {
     L"ffmpeg.exe", L"ffprobe.exe", L"avcodec-63.dll", L"avformat-63.dll",
     L"avutil-61.dll", L"swresample-7.dll", L"swscale-10.dll", L"avfilter-12.dll"
@@ -76,7 +58,7 @@ static int launchAndWait(const wchar_t *file, wchar_t *cmd, const wchar_t *dir) 
 }
 
 
-// Only descend into directories created beside this launcher. Never follow junctions.
+// Only descend into launcher-owned directories. Never follow junctions.
 static void removeRuntime(const wchar_t *root) {
     wchar_t pattern[4096]; WIN32_FIND_DATAW entry;
     swprintf_s(pattern,4096,L"%ls\\*",root);
@@ -92,11 +74,19 @@ static void removeRuntime(const wchar_t *root) {
     }
     RemoveDirectoryW(root);
 }
-static void cleanStaleRuntimes(const wchar_t *parent){
+static int ensureFolder(const wchar_t *path) {
+    if(CreateDirectoryW(path,NULL))return 1;
+    DWORD a=GetFileAttributesW(path);
+    return a!=INVALID_FILE_ATTRIBUTES && (a&FILE_ATTRIBUTE_DIRECTORY) && !(a&FILE_ATTRIBUTE_REPARSE_POINT);
+}
+static void cleanStaleRuntimes(const wchar_t *parent,const wchar_t *prefix){
     wchar_t pattern[4096];WIN32_FIND_DATAW entry;
-    swprintf_s(pattern,4096,L"%ls\\.vs-player-run-*",parent);
+    swprintf_s(pattern,4096,L"%ls\\%ls*",parent,prefix);
     HANDLE find=FindFirstFileW(pattern,&entry);if(find==INVALID_HANDLE_VALUE)return;
     do {if(!(entry.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY) || (entry.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT))continue;
+        const wchar_t *suffix=entry.cFileName+wcslen(prefix);
+        if(wcsspn(suffix,L"abcdef0123456789")!=24 || suffix[24]!=L'-' || !suffix[25] ||
+            wcsspn(suffix+25,L"0123456789")!=wcslen(suffix+25))continue;
         wchar_t root[4096],lockPath[4096];swprintf_s(root,4096,L"%ls\\%ls",parent,entry.cFileName);swprintf_s(lockPath,4096,L"%ls\\.vsp-runtime-lock",root);
         HANDLE lock=CreateFileW(lockPath,GENERIC_READ|GENERIC_WRITE,0,NULL,OPEN_EXISTING,0,NULL);
         if(lock!=INVALID_HANDLE_VALUE){CloseHandle(lock);removeRuntime(root);}
@@ -104,7 +94,7 @@ static void cleanStaleRuntimes(const wchar_t *parent){
 }
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR args, int show) {
-    (void)previous;(void)show;
+    (void)instance;(void)previous;(void)show;
     wchar_t self[4096],parent[4096],runtime[4096]={0},archive[4096],player[4096],command[8192],envPath[32768],lockPath[4096];
     HANDLE input=INVALID_HANDLE_VALUE,lock=INVALID_HANDLE_VALUE,stop=NULL;int result=1;
     const BOOL standby = args && !wcscmp(args, L"--standby");
@@ -112,11 +102,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR args, int show
     if(!selfLength || selfLength>=4096){if(!standby)fail(L"Cannot resolve executable path.");return 1;}
     if(args && !wcscmp(args, L"--stop-standby")){vspStopStandby(self);return 0;}
     wcscpy_s(parent,4096,self);wchar_t *last=wcsrchr(parent,L'\\');if(!last)return 1;*last=0;
-    // Restore the helper even when a prepared player can handle this launch.
-    releaseStopUtility(instance, parent);
     if(!standby && vspForwardToStandby(self,args ? args : L"",VSP_STANDBY_CLASS))return 0;
     if(standby){stop=vspBeginStandby(self);if(!stop)return 0;}
-    else if((!args || wcsncmp(args,L"--",2)) && vspKeepInSession(parent))stop=vspBeginStandby(self);
+    else if((!args || wcsncmp(args,L"--",2)) && vspKeepInSession(parent, FALSE))stop=vspBeginStandby(self);
     wchar_t originalPath[28000]={0},externalPath[32768];GetEnvironmentVariableW(L"PATH",originalPath,28000);swprintf_s(externalPath,32768,L"%ls;%ls",parent,originalPath);
     if(!checkFfmpeg(externalPath,standby)){result=2;goto done;}
     input=CreateFileW(self,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
@@ -126,13 +114,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR args, int show
     pos.QuadPart=size.QuadPart-sizeof(footer);
     if(!SetFilePointerEx(input,pos,NULL,FILE_BEGIN) || !ReadFile(input,&footer,sizeof(footer),&bytes,NULL) || bytes!=sizeof(footer) || memcmp(footer.marker,"VSLITE04",8) || !footer.zipSize || footer.zipSize>=(uint64_t)pos.QuadPart)goto invalid;
     wchar_t hash[25];for(int i=0;i<24;++i){if(!((footer.hash[i]>='0' && footer.hash[i]<='9') || (footer.hash[i]>='a' && footer.hash[i]<='f')))goto invalid;hash[i]=footer.hash[i];}hash[24]=0;
-    cleanStaleRuntimes(parent);
-    swprintf_s(runtime,4096,L"%ls\\.vs-player-run-%ls-%lu",parent,hash,GetCurrentProcessId());
-    if(!CreateDirectoryW(runtime,NULL)){runtime[0]=0;if(!standby)fail(L"Cannot create temporary runtime beside VS-Player.exe. Check folder permissions.");goto done;}
+    wchar_t configRoot[4096],tempRoot[4096];
+    if(swprintf_s(configRoot,4096,L"%ls\\config",parent)<0 || !ensureFolder(configRoot) ||
+       swprintf_s(tempRoot,4096,L"%ls\\temp",configRoot)<0 || !ensureFolder(tempRoot)){
+        if(!standby)fail(L"Cannot create config\\temp beside VS-Player.exe.");goto done;
+    }
+    cleanStaleRuntimes(parent,L".vs-player-run-");
+    cleanStaleRuntimes(tempRoot,L"player-");
+    swprintf_s(runtime,4096,L"%ls\\player-%ls-%lu",tempRoot,hash,GetCurrentProcessId());
+    if(!CreateDirectoryW(runtime,NULL)){runtime[0]=0;if(!standby)fail(L"Cannot create temporary runtime in config\\temp. Check folder permissions.");goto done;}
     swprintf_s(lockPath,4096,L"%ls\\.vsp-runtime-lock",runtime);
     SECURITY_ATTRIBUTES lockAttributes={sizeof(SECURITY_ATTRIBUTES),NULL,TRUE};
     lock=CreateFileW(lockPath,GENERIC_READ|GENERIC_WRITE,0,&lockAttributes,CREATE_NEW,FILE_ATTRIBUTE_HIDDEN,NULL);
     if(lock==INVALID_HANDLE_VALUE)goto done;
+    SetEnvironmentVariableW(L"TEMP",runtime);SetEnvironmentVariableW(L"TMP",runtime);
     swprintf_s(archive,4096,L"%ls\\payload.7z",runtime);swprintf_s(player,4096,L"%ls\\vs-player.exe",runtime);
     HANDLE output=CreateFileW(archive,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
     if(output==INVALID_HANDLE_VALUE){if(!standby)fail(L"Cannot write runtime archive.");goto done;}
@@ -167,7 +162,7 @@ done:
     if(input!=INVALID_HANDLE_VALUE)CloseHandle(input);
     if(lock!=INVALID_HANDLE_VALUE)CloseHandle(lock);
     if(runtime[0]){
-        if(stop)cleanStaleRuntimes(parent);
+        if(stop)cleanStaleRuntimes(tempRoot,L"player-");
         else removeRuntime(runtime);
     }
     if(stop)CloseHandle(stop);

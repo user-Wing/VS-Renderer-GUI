@@ -88,7 +88,13 @@ public:
             }
             if(inputPath.empty()){
                 // Archive/virtual streams need a bounded file for the isolated worker.
-                wchar_t folder[MAX_PATH];if(!GetTempPathW(MAX_PATH,folder)||!GetTempFileNameW(folder,L"vst",0,temporary))return E_FAIL;
+                wchar_t folder[MAX_PATH];
+                const auto count=GetModuleFileNameW(module,folder,MAX_PATH);
+                if(!count||count>=MAX_PATH)return E_FAIL;
+                auto *slash=wcsrchr(folder,L'\\');
+                if(!slash)return E_FAIL;
+                *slash=0;
+                if(!GetTempFileNameW(folder,L"vst",0,temporary))return E_FAIL;
                 HANDLE file=CreateFileW(temporary,GENERIC_WRITE,0,nullptr,TRUNCATE_EXISTING,FILE_ATTRIBUTE_TEMPORARY,nullptr);
                 LARGE_INTEGER zero{};bool copied=file!=INVALID_HANDLE_VALUE&&SUCCEEDED(stream->Seek(zero,STREAM_SEEK_SET,nullptr));
                 const auto deadline=GetTickCount64()+15000;uint64_t total=0;unsigned char buffer[65536];

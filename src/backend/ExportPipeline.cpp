@@ -68,6 +68,49 @@ QString encoderFor(const QStringList &tokens, const QString &type, int index)
     return encoder;
 }
 
+QStringList videoOptionAdvice(const QStringList &tokens, const QString &encoder)
+{
+    // FFmpeg uses the last matching option for the output stream.
+    QHash<QString, QString> options;
+    static const QRegularExpression option(R"(^-(crf|qp|cq|preset|qmin|qmax|pass|vf|filter)(?::v(?::0)?)?$)");
+    for (int i = 1; i + 1 < tokens.size(); ++i) {
+        const auto match = option.match(tokens[i]);
+        if (match.hasMatch()) options[match.captured(1)] = tokens[++i];
+    }
+    QStringList messages;
+    const auto check = [&](const QString &name, int low, int high) {
+        if (!options.contains(name)) return;
+        bool ok = false;
+        const auto value = options[name].toDouble(&ok);
+        if (!ok || !std::isfinite(value) || value < low || value > high)
+            messages << QStringLiteral("警告：%1 的 %2 值 %3 无效，请将 -%4 设为 %5 至 %6。")
+                .arg(encoder, name.toUpper(), options[name], name).arg(low).arg(high);
+    };
+    if (encoder == "libsvtav1") {
+        check("crf", 0, 63);
+        check("qp", 0, 63);
+        check("preset", -2, 13);
+    } else if (encoder == "libaom-av1" || encoder == "libvpx-vp9" || encoder == "libvpx") {
+        check("crf", -1, 63);
+    } else if (encoder == "libx264" || encoder == "libx265") {
+        check("crf", -1, 51);
+    } else if (encoder.endsWith("_nvenc")) {
+        if (options.contains("crf")) messages << QStringLiteral("警告：%1 不使用 CRF，请改用 -cq。").arg(encoder);
+        check("cq", 0, encoder == "av1_nvenc" ? 63 : 51);
+    } else if (encoder.endsWith("_qsv") && options.contains("crf")) {
+        messages << QStringLiteral("警告：%1 不使用 CRF，请检查 -global_quality。").arg(encoder);
+    }
+    if (options.contains("crf") && options.contains("qp"))
+        messages << QStringLiteral("警告：同时指定了 CRF 和 QP，请只保留一种质量控制方式。");
+    if (options.contains("pass") && (options.contains("crf") || options.contains("cq") || options.contains("qp")))
+        messages << QStringLiteral("警告：两遍编码与固定质量选项可能冲突，请检查 -pass 和目标码率。");
+    if (options.contains("qmin") && options.contains("qmax") && options["qmin"].toDouble() > options["qmax"].toDouble())
+        messages << QStringLiteral("警告：-qmin 不能大于 -qmax。");
+    if (encoder == "copy" && (options.contains("vf") || options.contains("filter")))
+        messages << QStringLiteral("警告：-c:v copy 不能与视频滤镜同时使用，请指定视频编码器。");
+    return messages;
+}
+
 struct SourceTrack {
     int index;
     int typeIndex;
@@ -154,6 +197,7 @@ QStringList ExportPipeline::commandAdvice(const QString &command, const QJsonArr
     if (tokens.size() < 2) return {};
     const auto video = encoderFor(tokens, "v", 0);
     QStringList messages;
+    if (!tokens.contains("-vn")) messages = videoOptionAdvice(tokens, video);
     if (!image && !tokens.contains("-vn") && !video.isEmpty() && video != "copy") {
         static const QStringList preferred{"libsvtav1", "libaom-av1", "av1_nvenc", "libvvenc", "av1_qsv"};
         if (!preferred.contains(video)) messages << QStringLiteral("警告：你正在使用非Pareto最优编码器。");
@@ -225,12 +269,55 @@ QStringList ExportPipeline::commandAdvice(const QString &command, const QJsonArr
     return messages;
 }
 
+QString ExportPipeline::failureAdvice(const QString &stderrText)
+{
+    // Use the encoder's own limits. CRF ranges vary with the encoder and build.
+    static const QRegularExpression range(
+        R"(Value ([-+.\deE]+) for parameter '([\w:-]+)' out of range (\[[^\]\r\n]+\]))",
+        QRegularExpression::CaseInsensitiveOption);
+    const auto match = range.match(stderrText);
+    if (match.hasMatch())
+        return QStringLiteral("参数 -%1 的值 %2 超出允许范围 %3，请调整后重试。")
+            .arg(match.captured(2), match.captured(1), match.captured(3));
+    static const QRegularExpression quality(R"(Valid quality based range:\s*([^\r\n]+))");
+    const auto qualityMatch = quality.match(stderrText);
+    if (qualityMatch.hasMatch())
+        return QStringLiteral("CRF 质量值超出编码器范围 %1，请调整 -crf。").arg(qualityMatch.captured(1));
+
+    // Prefer a specific cause over the cascading failures at the end of the log.
+    static const QPair<QString, QString> hints[] = {
+        {"No space left on device", "输出磁盘空间不足，请释放空间或更换输出目录。"},
+        {"Permission denied", "文件访问被拒绝，请检查目录权限和文件占用。"},
+        {"No such file or directory", "文件或目录不存在，请检查输入、字幕、滤镜文件和输出路径。"},
+        {"CRF/CQP is incompatible", "CRF/CQP 与其他码率控制选项冲突，请检查两遍编码和码率设置。"},
+        {"Invalid crf", "CRF 值无效，请检查 -crf 是否在当前编码器支持的范围内。"},
+        {"Error setting option crf", "请检查 -crf 的数值和编码器支持的范围。"},
+        {"matches no streams", "找不到指定轨道，请核对 -map 索引，或为可选轨道添加 ?。"},
+        {"Unknown encoder", "当前 FFmpeg 缺少指定编码器，请检查 -c:v、-c:a 或更换 FFmpeg。"},
+        {"Unrecognized option", "当前 FFmpeg 无法识别参数，请核对选项拼写和版本。"},
+        {"No such filter", "当前 FFmpeg 缺少指定滤镜，请核对滤镜名和构建版本。"},
+        {"not divisible by 2", "输出尺寸不符合编码要求，请将宽高调整为偶数。"},
+        {"Driver does not support the required nvenc API", "NVENC 需要更高版本的 NVIDIA 驱动，请更新驱动或切换软件编码。"},
+        {"No capable devices found", "NVENC 未找到可用设备，请检查显卡、驱动、位深和分辨率，或改用软件编码。"},
+        {"OpenEncodeSessionEx failed", "NVENC 无法创建编码会话，请降低并发并检查驱动。"},
+        {"Invalid channel layout", "音频声道布局无效，请检查声道映射与音频编码器。"},
+        {"not supported in container", "当前轨道与容器不兼容，请转码或移除该轨道。"},
+        {"Could not find tag for codec", "容器无法封装当前编码，请检查复制的轨道或改用兼容编码。"}
+    };
+    for (const auto &[pattern, advice] : hints)
+        if (stderrText.contains(pattern, Qt::CaseInsensitive)) return advice;
+    return {};
+}
+
 ExportPipeline::ExportPipeline(QObject *parent)
     : QObject(parent), ffmpeg_(new QProcess(this)), vspipe_(new QProcess(this))
 {
     vspipe_->setStandardOutputProcess(ffmpeg_);
     connect(ffmpeg_, &QProcess::readyReadStandardError, this, [this] {
-        emit logMessage(QString::fromLocal8Bit(ffmpeg_->readAllStandardError()).trimmed());
+        const auto data = ffmpeg_->readAllStandardError();
+        ffmpegErrors_.append(data);
+        if (ffmpegErrors_.size() > 65536) ffmpegErrors_.remove(0, ffmpegErrors_.size() - 65536);
+        emit logMessage(QString::fromLocal8Bit(data).trimmed());
     });
     connect(vspipe_, &QProcess::readyReadStandardError, this, [this] {
         const auto data = vspipe_->readAllStandardError();
@@ -404,6 +491,7 @@ bool ExportPipeline::start(const ExportPlan &plan)
     awaitingSegment_ = plan.timeGroup;
     consumerFinishedEarly_ = false;
     processError_.clear();
+    ffmpegErrors_.clear();
     progressBuffer_.clear();
     producerBuffer_.clear();
     frames_ = outputMicroseconds_ = 0;
@@ -537,6 +625,8 @@ void ExportPipeline::finishIfDone()
     const bool muxed = !awaitingSegment_ && processError_.isEmpty() && ffmpeg_->exitStatus() == QProcess::NormalExit
         && ffmpeg_->exitCode() == 0;
     const bool success = muxed && !stopping_ && (vspipe_->exitCode() == 0 || consumerFinishedEarly_);
+    if (!muxed && !stopping_ && processError_.isEmpty())
+        processError_ = failureAdvice(QString::fromUtf8(ffmpegErrors_));
     emit finished(success, stopping_
         ? (muxed ? QStringLiteral("已停止，已输出的文件已保留。")
                  : QStringLiteral("已停止并保留输出文件；编码器异常退出，请检查文件完整性。"))

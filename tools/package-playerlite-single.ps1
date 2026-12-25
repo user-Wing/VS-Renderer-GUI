@@ -24,7 +24,6 @@ $work = if ($WorkDirectory) { [IO.Path]::GetFullPath($WorkDirectory) } else { Jo
 $stage = Join-Path $work 'stage'
 $zip = Join-Path $work 'payload.7z'
 $runner = Join-Path $work 'launcher.exe'
-$stopUtility = Join-Path $work 'killvsp.exe'
 New-Item -ItemType Directory -Path $work -Force | Out-Null
 $stage = [IO.Path]::GetFullPath($stage)
 $buildRoot = [IO.Path]::GetFullPath((Join-Path $root 'build')) + [IO.Path]::DirectorySeparatorChar
@@ -81,17 +80,13 @@ try {
 } finally { Pop-Location }
 & (Join-Path $env:SystemRoot 'System32/tar.exe') -tf $zip | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Windows tar cannot read the single-player payload.' }
-& $compiler -std=c11 -Os -s -municode -mwindows -static-libgcc (Join-Path $PSScriptRoot 'killvsp.c') -o $stopUtility -luser32
-if ($LASTEXITCODE -ne 0) { throw "PlayerLite stop utility compilation failed ($LASTEXITCODE)" }
 $resource = Join-Path $work 'launcher-icons.rc'
 $resourceObject = Join-Path $work 'launcher-icons.o'
 $iconPath = (Join-Path $root 'assets\icons\player.ico').Replace('\','/')
-$stopUtilityPath = $stopUtility.Replace('\','/')
 $numericVersion = $version.Replace('.', ',') + ',0'
 $resourceText = @"
 #include <windows.h>
 101 ICON "$iconPath"
-KILLVSP RCDATA "$stopUtilityPath"
 1 VERSIONINFO
 FILEVERSION $numericVersion
 PRODUCTVERSION $numericVersion
@@ -137,5 +132,5 @@ $pending = $destination + '.new'
 Copy-Item -LiteralPath $temp -Destination $pending -Force
 Move-Item -LiteralPath $pending -Destination $destination -Force
 Write-Output ('Single EXE: {0} ({1:N2} MiB)' -f $OutputFile,((Get-Item -LiteralPath $OutputFile).Length / 1MB))
-Write-Output 'FFmpeg bundled: no; temporary runtime beside launcher, shared while standby is enabled.'
+Write-Output 'FFmpeg bundled: no; temporary runtime under config/temp, shared while standby is enabled.'
 Write-Output 'Configuration: config/player.ini beside the launcher, preserved across updates.'

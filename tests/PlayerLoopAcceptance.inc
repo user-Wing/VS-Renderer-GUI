@@ -45,8 +45,10 @@
         QVERIFY(registerThumbnailProvider({"jxl"},dll.fileName(),root));
         classes.sync();QVERIFY(classes.value(key).toString()!="old-handler");QCOMPARE(classes.value(".jxl/.").toString(),QString("OldViewer"));
         QCOMPARE(classes.value(legacy),classes.value(key));
+        QVERIFY(!classes.contains("CLSID/"+classes.value(key).toString()+"/DisableProcessIsolation"));
         QVERIFY(unregisterThumbnailProvider(root));classes.sync();QCOMPARE(classes.value(key).toString(),QString("old-handler"));
         QCOMPARE(classes.value(legacy).toString(),QString("old-legacy"));
+        cleanup.sync();QVERIFY(!cleanup.childGroups().contains("VSPlayer"));
         QVERIFY(!classes.contains("SystemFileAssociations/.jxl/shellex/{BB2E617C-0920-11D1-9A0B-00C04FC2D6C1}/."));
         QVERIFY(!classes.contains(".mkv/shellex/{E357FCCD-A995-4576-B01F-234630154E96}/."));
         QVERIFY(!registerThumbnailProvider({"../bad"},dll.fileName(),root));

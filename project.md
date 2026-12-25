@@ -38,7 +38,7 @@
 | 比对源像素与显示值分开 | `AnalysisPage::updatePixelReadouts` 按源坐标联动；`SourcePixelProbe.h` 和 Native 比对扩展提供转换前码值 | YUV 不由渲染 RGB 反算；交互重绘不继承静态图片媒体帧率；缩放移除固定倍率上限，Native 裁剪视口并映射 UV |
 | 启动期库预读 | `src/player/main.cpp` 用128KiB缓冲在低优先级线程读取FFmpeg；单文件解包后的Qt子进程共用 | 不照搬.NET图标和LakeUI设备预热，不额外提高进程优先级；首次解包单独计时 |
 | SRT 字幕与 Player 字号 | `config/player.ini` 的 `subtitle/style`、`subtitle/videoStyles`、`theme/fontScale` | 当前视频按来源路径或链接保存样式，逐视频样式优先，随后读取全局默认；未配置时使用内置样式。界面字号默认 100% |
-| Player 待机 | 首次打开建立本次登录的待机，`PlayerStandbyWin.h` 转交请求，窗口被接管后立即补建，单文件复用解包目录 | 49 MB 工作集预算，`tools/killvsp.c` 按路径关闭待机。Full 随包提供工具，单文件启动器将工具从 PE 资源释放到同目录 |
+| Player 待机 | Full 默认在本次登录中预热，单文件默认关闭。`PlayerStandbyWin.h` 在同一版本内转交请求 | 登录自启由用户开启。Full 附带 `killvsp.exe`，单文件由启动器处理 `--stop-standby` |
 | 软件播放同步与内存预算 | 上游线程/帧池/CPU 域按负载逐级调整；音频按端点缓冲和解码块时长设置最低水位，默认目标从60ms起随告警增长，PCM 队列另外预留整块写入空间，呈现允许最多250ms的平滑节奏容差；保留VSP的8K关键包参考帧追赶 | 不把显示器限帧记为解码丢帧；CPU预缩放仍默认关闭，8K逐帧实时按素材验收 |
 | AI 字幕外置推理 | 固定 main + #36/#37 Native 音频 tap；Qt 有界传 PCM 到外置 worker，跳转按 generation 隔离 | 模型独立打包并由组件下载器安装；保留旧 GGUF 配置兼容，不移植上游 VB 页面 |
 | Shader 平面输出 | `third_party/vsr-placebo` 直接回读 YUV 平面、合并增强 hooks，独立命名空间与 color 依赖 | 保留标准 placebo 插件作为缺少组件时的兼容路径；不把 VS 吞吐当作 Native 播放帧率 |
@@ -134,17 +134,18 @@ Cube 通过 Renderer 的普通滤镜节点和 Player 右键菜单使用。`CubeL
 | Renderer 项目 | `*.vsr.json` / `MainWindow` | `schemaVersion=2`，保存各处理路、可见性与当前编辑路，兼容旧单路；未知节点不保证无损往返 |
 | VPY 预设 | 程序旁 `vpy/` / `PresetStore` | `# VSR_PRESET` Base64 JSON；时间组 metadata `schema=2`，兼容旧单链；不能与项目 schema 混淆 |
 | Player 配置 | `config/player.ini` / `PlayerSettings` | 保留用户显式选择；单文件以启动器目录为根，历史和索引分别写入 config/history 与 config/cache |
-| Player 待机 | `config/player.ini` 的 `basic/standbyInSession` 控制会话驻留。`PlayerLoginStartup.h` 首次正常打开时登记当前用户登录启动项 | 两版分别记录初始化状态，用户移除启动项后再次打开不会重建 |
+| Player 待机 | `config/player.ini` 的 `basic/standbyInSession` 控制会话驻留，`basic/autoCheckUpdates` 控制单文件更新检查（默认开启）。`SinglePlayerUpdater.cpp` 在原目录替换，收到新窗口启动信号后才删除备份 | `PlayerLoginStartup.h` 只迁移带旧标记且匹配本程序的启动项，旧版手动开启的用户需重新勾选 |
 | 论坛与导出设置 | Renderer 的 QSettings 中 `community/rememberLogin`、`community/sessionDpapi`、`community/sourceUrl`、`export/ffmpegExecutable` | 论坛会话仅发送到固定源站，记住登录使用当前用户 DPAPI，WebView2 使用 InPrivate。导出为每个新任务解析 FFmpeg 路径 |
 | 论坛草稿 | `AppLocalDataLocation/community-post-draft.json` | 新话题草稿由 Qt 原子替换。管理员回收站会话仅保留在当前进程 |
 | 自定义 shader | 配置旁 `shaders/custom` 或 `render/shaderDirectory`，所选源为 `render/customShader`；子目录 `cache` 存 `.vsrhlsl` | 格式 1、语义版本 v8（参数默认值与 gather；兼容已验证的 v7 字节码）；源内容、扩展名、转换器及 D3DCompiler 标识参与缓存键，结构损坏重建；导入失败保持旧选择 |
 | Renderer / 社区设置 | QSettings；`community/sourceUrl`、`appearance/dark`、`appearance/language` | 源/主题/语言在同一滚动页；主题即时生效 |
-| Agent 来源/会话/工具组合 | `QStandardPaths::AppDataLocation/agent/` 中的`providers.json`、`conversations/`、`tools.json`；选择与禁用工具用QSettings | JSON schemaVersion=1；会话本地记录保存自定义名称与用户指定的分组，折叠状态存于 QSettings；工作目录不决定分组，旧记录归入未分组；显式新建只保留一条可复用的空白会话；启动或删除后自动准备的空白草稿不进入左侧历史；来源密钥DPAPI加密，导出来源省略密钥；会话导入检查工具配对 |
+| Agent 来源/会话/工具组合 | `config/agent/` 中的`providers.json`、`conversations/`、`tools.json`；选择与禁用工具用QSettings | JSON schemaVersion=1；会话本地记录保存自定义名称与用户指定的分组，折叠状态存于 QSettings；工作目录不决定分组，旧记录归入未分组；显式新建只保留一条可复用的空白会话；启动或删除后自动准备的空白草稿不进入左侧历史；来源密钥DPAPI加密，导出来源省略密钥；会话导入检查工具配对 |
 | Agent 指令/插件/队列 | 同目录`AGENTS.md`、`skills/`、`skills.json`、`mcp.json`、`conversation-tasks/<会话ID>.json` | 技能先索引后读取；MCP凭证DPAPI、导入默认断开；旧tasks.json首次复制迁入当前会话，原文件保留；队列重启后手动恢复；摘要不删除原始消息 |
 | Agent 待接收输入/模型能力 | 会话JSON中的`pendingMessages`保留原文/资料与来源，导入暂停；能力仅内存缓存 | API投影过滤本地显示字段；工具配对完成后接收输入/图像；能力绑定端点+模型，仅决定思考字段与视觉许可，不能覆盖模型或消息 |
 | Agent 环境权限/图像 | QSettings `agent/accessMode`、`agent/workingDirectory`；图像保留在会话`content`规范块中 | 默认software，full由用户选择；导入会话/队列不提升权限或恢复进程；图像来源需能力声明，摘要剥离编码数据、请求保留近期图像 |
 | 说明 / 命令 / AI | `vpy/preset-descriptions.json`；QSettings `export/commandHistory`；`config/player.ini` 的 `ai/package` | 说明只补空键；命令历史最多 50 条；模型路径指向外置清单 |
-| 临时脚本/索引 | QStandardPaths、媒体索引缓存 | 可再生；导出冻结脚本、源和参数，不删除用户 VPY |
+| 便携数据 | `src/runtime/PortableLayout.h` 从单文件启动器或程序路径解析 config，`PortableSession.h` 为每个进程分配 `config/temp` 下的临时目录 | 退出回收 WebView2、项目内嵌脚本和临时文件，异常中断由下次启动重试。索引、着色器及按需运行库在 `config/cache` |
+| 导出与恢复 | `config/export-jobs` 和 `config/recovery`。`DetachedExport.h` 在任务清空 10 秒后退出，入队时重新启动 | 保留队列和日志。`ProjectProtection.inc` 在打开项目和恢复快照前确认脚本来源 |
 | 分发元数据 | `release.json`、资源/组件清单 | 版本、根目录和文件哈希须对应实际产物 |
 
 ## 8. 分层与高风险区
@@ -173,7 +174,7 @@ Native 高风险集中于 `.deps/fff-vsp-120/FFF.Native/3FP/Core/PlayerSession.c
 
 ## 10. 当前状态
 
-当前源码版本 **1.2.4**。截图颜色入口为 `ScreenshotColor.h`、`DesktopCapture.cpp`、`ScreenshotPng.h` 和 `ImageHdrSurface.cpp`；视频源帧截图入口保持既有行为。WGC 编译需要 MSVC C++ 工具和 Windows SDK C++/WinRT（`tools/build-wgc.ps1`），运行仅依赖系统 Windows API；`VSR_BUILD_WGC_BRIDGE=OFF` 可仅构建 DXGI/传统回退。实际 HDR/ACM/DPI/多 GPU 覆盖需另行实机验收。
+当前源码版本 **1.2.5**。截图颜色入口为 `ScreenshotColor.h`、`DesktopCapture.cpp`、`ScreenshotPng.h` 和 `ImageHdrSurface.cpp`；视频源帧截图入口保持既有行为。WGC 编译需要 MSVC C++ 工具和 Windows SDK C++/WinRT（`tools/build-wgc.ps1`），运行仅依赖系统 Windows API；`VSR_BUILD_WGC_BRIDGE=OFF` 可仅构建 DXGI/传统回退。实际 HDR/ACM/DPI/多 GPU 覆盖需另行实机验收。
 
 本地 1.2.1 Full 已部署至 `dist/VS-GUI-Full/`，这是桌面 Renderer 和 Player 快捷方式使用的目录。公开教程、论坛发布、Cube 和 Explorer 缩略图的验收见 [版本测试台账](development/validation.md)。
 

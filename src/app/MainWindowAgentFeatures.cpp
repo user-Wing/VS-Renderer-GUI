@@ -14,7 +14,6 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
-#include <QStandardPaths>
 #include <QStackedWidget>
 #include <QSettings>
 #include <QTimer>
@@ -23,7 +22,7 @@
 namespace vsr {
 void MainWindow::initializeAgentFeatures()
 {
-    const auto directory = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath("agent");
+    const auto directory = vsr::configFile("agent");
     agentInstructions_ = new AgentInstructions(directory, this);
     agentMcp_ = new AgentMcpManager(QDir(directory).filePath("mcp.json"), QDir(QCoreApplication::applicationDirPath()).filePath("tools/agent"), this);
     QString error; if (!agentMcp_->load(&error)) QTimer::singleShot(0, this, [this, error] { setStatus(error, true); });
@@ -72,7 +71,7 @@ AgentTaskQueue *MainWindow::configureAgentConversation(AgentSession *session,con
     connect(agentMcp_, &AgentMcpManager::toolsChanged, session, [session] {
         for(const auto &name:vsr::rendererSettings().value("agent/disabledTools").toStringList())session->setToolEnabled(name,false);
     });
-    const auto directory=QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath("agent");
+    const auto directory=vsr::configFile("agent");
     const auto queues=QDir(directory).filePath("conversation-tasks");const bool migrate=!QDir(queues).exists();QDir().mkpath(queues);
     const auto path=QDir(queues).filePath(id+".json");if(migrate)QFile::copy(QDir(directory).filePath("tasks.json"),path);
     auto *queue=new AgentTaskQueue(session,path,session);QString error;

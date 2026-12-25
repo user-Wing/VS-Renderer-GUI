@@ -1833,6 +1833,12 @@ if(qEnvironmentVariableIntValue("VSR_PERF_INPUT_DIVISOR")==2 || gpuThreads>0){QV
         QCOMPARE(keys.value("VSPlayer.Media/shell/open/command/.").toString(),QString("\"C:\\Portable Player\\vs-player.exe\" \"%1\""));
         QVERIFY(registerPlayerAssociations({},"C:/Portable Player/vs-player.exe",registry));keys.sync();
         QVERIFY(!keys.contains(".jpg/OpenWithProgids/VSPlayer.Image"));QVERIFY(keys.contains(".jpg/OpenWithProgids/OtherViewer"));
+        for(const auto &type:QStringList{"Media","Audio","Image","Video"})
+            QVERIFY(!keys.childGroups().contains("VSPlayer."+type));
+        QVERIFY(!keys.contains("Applications/vs-player.exe/shell/open/command/."));
+        QSettings software(registry,QSettings::NativeFormat);
+        QVERIFY(!software.contains("RegisteredApplications/VS Player"));
+        QVERIFY(!software.contains("VSPlayer/Capabilities/ApplicationName"));
     }
     void stillImagesBypassVideoAndBrowse() {
         QTemporaryDir directory;QVERIFY(directory.isValid());

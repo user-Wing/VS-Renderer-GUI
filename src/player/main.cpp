@@ -1,3 +1,4 @@
+#include "runtime/PortableSession.h"
 #include "runtime/PortableQtPlugins.h"
 #include "runtime/PortableLayout.h"
 #include "player/PlayerWindow.h"
@@ -6,7 +7,6 @@
 #include <QIcon>
 #include <QDir>
 #include <QSettings>
-#include "player/PlayerAssociations.h"
 #include "player/PlayerLoginStartup.h"
 #include "player/PlayerThumbnails.h"
 #include "player/PlayerImage.h"
@@ -31,21 +31,6 @@
 #include <thread>
 
 namespace {
-#ifndef VSR_LITE_PLAYER
-void refreshAssociations() {
-    QSettings associations("HKEY_CURRENT_USER\\Software\\VSPlayer\\Capabilities", QSettings::NativeFormat);
-    associations.beginGroup("FileAssociations");
-    QStringList extensions;
-    for (const auto &key : associations.childKeys())
-        if (key.startsWith('.') && associations.value(key).toString().startsWith("VSPlayer."))
-            extensions << key.mid(1);
-    associations.endGroup();
-    const auto path = QCoreApplication::applicationFilePath();
-    if (!extensions.isEmpty() && associations.value("ApplicationIcon").toString() != QDir::toNativeSeparators(path) + ",-101")
-        vsr::registerPlayerAssociations(extensions, path);
-}
-#endif
-
 void prefetchPlaybackLibraries(std::stop_token stop, bool standby = false) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     std::array<unsigned char,128*1024> buffer;
@@ -92,17 +77,20 @@ void showPlayer(vsr::PlayerWindow &window, const QStringList &arguments, bool wa
     if (warmed) window.activateWindow();
 #endif
 #ifdef VSR_LITE_PLAYER
-    auto *updater = new vsr::SinglePlayerUpdater(&window);
-    QTimer::singleShot(5000, &window, [updater]{ updater->check(); });
+    const auto ready = qEnvironmentVariable("VSR_UPDATE_READY");
+    if (ready.startsWith("Local\\VSPlayer.Update.")) {
+        qunsetenv("VSR_UPDATE_READY");
+        if (HANDLE event = OpenEventW(EVENT_MODIFY_STATE, FALSE, ready.toStdWString().c_str())) {
+            SetEvent(event);
+            CloseHandle(event);
+        }
+    }
+    if (QSettings(vsr::playerConfigFile(), QSettings::IniFormat).value("basic/autoCheckUpdates", true).toBool())
+        QTimer::singleShot(5000, &window, [&window]{ (new vsr::SinglePlayerUpdater(&window))->check(); });
 #endif
-    QTimer::singleShot(0, &window, [&window, arguments, warmed] {
-        if (!arguments.value(1).startsWith("--")
+    QTimer::singleShot(0, &window, [&window, arguments] {
+        if (!arguments.value(1).startsWith("--")) vsr::removeLegacyPlayerStartup();
 #ifndef VSR_LITE_PLAYER
-                && !qEnvironmentVariableIsSet("VSR_PLAYER_CONFIG")
-#endif
-        ) vsr::initializePlayerLoginStartup();
-#ifndef VSR_LITE_PLAYER
-        if (warmed) refreshAssociations();
         if (arguments.value(1) == "--renderer-preview") {
             if (arguments.size() > 3) window.loadPreset(arguments[3]);
             window.openFile(arguments[2]);
@@ -252,7 +240,7 @@ int main(int argc, char **argv) {
             if (vspForwardToStandby(exe, nativeArguments, VSP_STANDBY_CLASS)) return 0;
             if ((argc < 2 || strncmp(argv[1], "--", 2) != 0) && !vspStandbyExists(exe)) {
                 const auto directory = std::wstring(exe, wcsrchr(exe, L'\\'));
-                if (vspKeepInSession(directory.c_str())) {
+                if (vspKeepInSession(directory.c_str(), TRUE)) {
                     const VspStandbyLaunch launch{exe, directory.c_str(), FALSE, FALSE};
                     if (const auto broker = vspStartPlayer(&launch, L"--standby")) CloseHandle(broker);
                 }
@@ -266,6 +254,11 @@ int main(int argc, char **argv) {
         if (argc<2 || QByteArray(argv[1])!="--photocraft-import") prefetch=std::jthread(prefetchPlaybackLibraries, false);
     vsr::registerPortableQtPlugins();
     QApplication app(argc, argv);
+    vsr::PortableSession session;
+    if (!session.start()) {
+        QMessageBox::warning(nullptr, "VS", QStringLiteral("请将软件放在可写目录中，无法在 config 下创建临时文件。"));
+        return 1;
+    }
     vsr::migratePortableLayout();
     if(app.arguments().value(1)=="--install-thumbnails"){
         auto extensions=app.arguments().mid(2);if(extensions.isEmpty())extensions=vsr::thumbnailExtensions();
@@ -283,9 +276,6 @@ int main(int argc, char **argv) {
     }
     app.setApplicationName("VS Player"); app.setOrganizationName("VSRenderer"); app.setApplicationVersion(VSR_VERSION);
     app.setWindowIcon(QIcon(":/icons/player.ico"));
-#ifndef VSR_LITE_PLAYER
-    if (!warm) refreshAssociations();
-#endif
     QFont font("Comic Sans MS"); font.setPixelSize(13); app.setFont(font);
     if (warm) return runWarmWindow(app, exe);
     const auto arguments = app.arguments();

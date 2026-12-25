@@ -25,6 +25,79 @@ using namespace vsr;
 class TestExportPipeline final : public QObject {
     Q_OBJECT
 private slots:
+    void commandQualityWarnings()
+    {
+        auto advice = [](const QString &args) {
+            return ExportPipeline::commandAdvice("ffmpeg -i input " + args + " output.mkv", {}, false).join('\n');
+        };
+        QVERIFY(advice("-c:v libsvtav1 -crf 85").contains("63"));
+        QVERIFY(advice("-c:v libx265 -crf:v:0 52").contains("51"));
+        QVERIFY(advice("-c:v libsvtav1 -crf -2").contains("CRF"));
+        QVERIFY(!advice("-c:v libx265 -crf 25.5").contains("CRF"));
+        QVERIFY(!advice("-c:v libsvtav1 -crf 80 -crf:v 63").contains("CRF"));
+        QVERIFY(!advice("-c:v libaom-av1 -crf 55").contains("CRF"));
+        QVERIFY(!advice("-c:v other -crf 75").contains("CRF"));
+        QVERIFY(advice("-c:v av1_nvenc -crf 25").contains("-cq"));
+        QVERIFY(advice("-c:v av1_nvenc -cq 70").contains("63"));
+        QVERIFY(advice("-c:v libx264 -crf 20 -qp 24").contains("QP"));
+        QVERIFY(advice("-c:v libsvtav1 -preset 19").contains("-preset"));
+        QVERIFY(advice("-qmin 42 -qmax 17").contains("-qmin"));
+        QVERIFY(advice("-c:v copy -vf scale=1280:720").contains("copy"));
+    }
+
+    void warningsShownBeforeExport()
+    {
+        ExportWindow window;
+        auto *command = window.findChild<QPlainTextEdit*>("exportCommand");
+        auto *warnings = window.findChild<QPlainTextEdit*>("exportCommandAdvice");
+        QVERIFY(command && warnings);
+        command->setPlainText("ffmpeg -i <输入文件> -c:v libsvtav1 -crf 85 <输出文件>");
+        QTRY_VERIFY(!warnings->isHidden() && warnings->toPlainText().contains("85") && warnings->toPlainText().contains("63"));
+        command->setPlainText("ffmpeg -i <输入文件> -c:v libsvtav1 -crf 35 <输出文件>");
+        QTRY_VERIFY(!warnings->toPlainText().contains("CRF"));
+    }
+
+    void failedTaskShownInWarnings()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto old = qgetenv("VSR_EXPORT_ROOT");
+        qputenv("VSR_EXPORT_ROOT", temp.path().toUtf8());
+        const auto restore = qScopeGuard([&] { qputenv("VSR_EXPORT_ROOT", old); });
+        QVERIFY(QDir(temp.path()).mkdir("job-probe"));
+        QFile job(temp.filePath("job-probe/job.json"));
+        QVERIFY(job.open(QIODevice::WriteOnly));
+        job.write(R"({"source":"in.mkv","output":"out.mkv"})");
+        job.close();
+        QFile status(temp.filePath("job-probe/status.json"));
+        QVERIFY(status.open(QIODevice::WriteOnly));
+        status.write(R"({"state":"failed","message":"CRF 85 > 63"})");
+        status.close();
+        ExportWindow window;
+        auto *table = window.findChild<QTreeWidget*>("encodingQueue");
+        auto *warnings = window.findChild<QPlainTextEdit*>("exportCommandAdvice");
+        QVERIFY(table && warnings && table->topLevelItemCount() == 1);
+        table->setCurrentItem(table->topLevelItem(0));
+        QTRY_VERIFY(warnings->toPlainText().contains("out.mkv") && warnings->toPlainText().contains("CRF 85"));
+        window.findChild<QPlainTextEdit*>("exportCommand")->setPlainText("ffmpeg -i input -c:v libsvtav1 -crf 30 output");
+        QTRY_VERIFY(!warnings->toPlainText().contains("CRF 85"));
+    }
+
+    void encoderFailureAdvice()
+    {
+        const auto range = ExportPipeline::failureAdvice(
+            "[libsvtav1 @ 001] Value 85.000000 for parameter 'crf' out of range [0 - 63]\n"
+            "Error opening output files: Result too large");
+        QVERIFY(range.contains("85") && range.contains("63") && range.contains("-crf"));
+        QVERIFY(ExportPipeline::failureAdvice("x265 [error]: Valid quality based range: -qpBDOffsetY to 51").contains("51"));
+        QVERIFY(ExportPipeline::failureAdvice("CRF/CQP is incompatible with 2pass").contains("CRF"));
+        QVERIFY(ExportPipeline::failureAdvice("No capable devices found").contains("NVENC"));
+        QVERIFY(ExportPipeline::failureAdvice("Stream map '0:a:1' matches no streams.").contains("-map"));
+        QVERIFY(ExportPipeline::failureAdvice("No space left on device\nConversion failed!").contains(QStringLiteral("空间")));
+        QVERIFY(ExportPipeline::failureAdvice("crf=23.0 qp=24\nConversion failed!").isEmpty());
+        QVERIFY(ExportPipeline::failureAdvice("10 bit encode not supported\nNvenc initialized successfully").isEmpty());
+    }
+
     void commandAdviceFollowsMappedTracks()
     {
         const QJsonArray streams{
@@ -48,6 +121,33 @@ private slots:
 
     void submitForCrashFixture(){
         const auto root=qEnvironmentVariable("VSR_GUI_WORKER_FIXTURE");if(root.isEmpty())QSKIP("Only launched by bounded GUI-death test driver");QDir dir(root);ExportWindow window;QString error;const auto command=QString("\"%1\" -i <输入文件> -c:v ffv1 <输出文件>").arg(dir.filePath("muxer.exe"));QVERIFY2(window.addJob(command,dir.filePath("out.mkv"),dir.filePath("source.mkv"),"# frozen producer fixture",30,&error),qPrintable(error));QTest::qWait(120000);
+    }
+
+    void idleWorkerExitsButKeepsPausedQueue()
+    {
+        QTemporaryDir jobs;
+        QVERIFY(jobs.isValid());
+        QVERIFY(QDir(jobs.path()).mkdir("job-probe"));
+        const auto write = [&](const QString &name, const QByteArray &contents) {
+            QFile file(jobs.filePath(name));
+            return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size();
+        };
+        QVERIFY(write("queue.json", R"({"paused":true})"));
+        QVERIFY(write("job-probe/status.json", R"({"state":"waiting"})"));
+        QProcess worker;
+        worker.start(QCoreApplication::applicationDirPath()+"/vs-export-worker.exe", {"--root",jobs.path()});
+        QVERIFY(worker.waitForStarted());
+        const auto lock = jobs.filePath("worker.lock");
+        QTRY_VERIFY(QFileInfo::exists(lock));
+        QVERIFY(!worker.waitForFinished(11500));
+        QVERIFY(write("job-probe/command-stop.json", R"({"action":"stop"})"));
+        QVERIFY(worker.waitForFinished(15000));
+        QCOMPARE(worker.exitStatus(), QProcess::NormalExit);
+        QCOMPARE(worker.exitCode(), 0);
+        QVERIFY(!QFileInfo::exists(lock));
+        QFile state(jobs.filePath("job-probe/status.json"));
+        QVERIFY(state.open(QIODevice::ReadOnly));
+        QVERIFY(state.readAll().contains("stopped"));
     }
 
     void sameSourcePersistentQueue(){

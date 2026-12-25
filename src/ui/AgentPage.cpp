@@ -32,7 +32,6 @@
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSplitter>
-#include <QStandardPaths>
 #include <QStyle>
 #include <QTextBrowser>
 #include <QTextBlock>
@@ -79,7 +78,7 @@ AgentPage::AgentPage(AgentSession *session, QWidget *parent)
     : QWidget(parent), session_(session), toolLibrary_(std::make_shared<AgentToolLibrary>(session))
 {
     setObjectName("agentPage");
-    directory_ = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath("agent");
+    directory_ = vsr::configFile("agent");
     QDir().mkpath(QDir(directory_).filePath("conversations"));
     setStyleSheet(QStringLiteral(R"(
         QWidget#agentSidebar { background:rgba(128,128,128,12); border:1px solid #738098; border-radius:14px; }

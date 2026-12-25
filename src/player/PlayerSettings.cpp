@@ -22,6 +22,7 @@
 #include "player/PlayerStandbyWin.h"
 #include "player/PlayerLoginStartup.h"
 #include "update/ComponentDownloads.h"
+#include "update/SinglePlayerUpdater.h"
 #include <QColorDialog>
 #include <QFontComboBox>
 #include <QFontDatabase>
@@ -214,19 +215,26 @@ void PlayerWindow::showSettings() {
     auto *configInfo=new QLabel(tr("所有设置自动保存在config/player.ini。\n可将全部设置导出为一个 INI，或载入已有配置。\nEnter / F11: 无边框全屏; Esc或者划出顶栏退出全屏。"),&dialog);configInfo->setWordWrap(true);basic->addRow(configInfo);
     auto *language=new QComboBox(&dialog);language->setObjectName("playerLanguage");language->addItem(tr("中文"),"zh_CN");language->addItem("English","en_US");language->setCurrentIndex(qMax(0,language->findData(settings_->value("basic/language","zh_CN"))));basic->addRow(tr("语言"),language);
     auto *autoplay=new QCheckBox(tr("打开文件自动播放；关闭则准备首帧并暂停"),&dialog);autoplay->setObjectName("playerAutoplay");autoplay->setChecked(settings_->value("basic/autoplay",true).toBool());basic->addRow(autoplay);
+#ifdef VSR_LITE_PLAYER
+    auto *autoCheck = new QCheckBox(tr("启动时自动检查单文件更新"), &dialog);
+    autoCheck->setChecked(settings_->value("basic/autoCheckUpdates", true).toBool());
+    auto *checkNow = new QPushButton(tr("立即检查更新"), &dialog);
+    basic->addRow(autoCheck,checkNow);
+    connect(checkNow,&QPushButton::clicked,&dialog,[&dialog]{ (new SinglePlayerUpdater(&dialog))->check(false); });
+#endif
     auto *sessionStandby = new QCheckBox(tr("打开播放器后在本次登录中保持待机"), &dialog);
     sessionStandby->setObjectName("playerSessionStandby");
     sessionStandby->setToolTip(tr("关闭播放窗口后继续待机。关闭此选项会结束当前待机，已打开的媒体继续播放。"));
     basic->addRow(sessionStandby);
     auto *standby = new QCheckBox(tr("登录 Windows 后后台待机，加快打开媒体"), &dialog);
     standby->setObjectName("playerLoginStandby");
-    standby->setToolTip(tr("首次打开时默认登记 Windows 登录启动项。关闭后仍可在本次登录中使用待机。"));
+    standby->setToolTip(tr("仅在勾选后登记 Windows 登录启动项。关闭后仍可在本次登录中使用待机。"));
     basic->addRow(standby);
     QSettings startup(playerStartupRunKey, QSettings::NativeFormat);
     const auto standbyExe = playerStartupExecutable();
     const auto standbyCommand = playerStartupCommand(standbyExe);
     sessionStandby->setEnabled(QFileInfo(standbyExe).isAbsolute() && QFileInfo(standbyExe).isFile());
-    sessionStandby->setChecked(sessionStandby->isEnabled() && settings_->value("basic/standbyInSession", true).toBool());
+    sessionStandby->setChecked(sessionStandby->isEnabled() && settings_->value("basic/standbyInSession", playerSessionDefault).toBool());
     standby->setEnabled(sessionStandby->isEnabled() && standbyCommand.size() < MAX_PATH);
     standby->setChecked(standby->isEnabled() && startup.value(playerStartupName).toString().compare(standbyCommand, Qt::CaseInsensitive) == 0);
     const auto applyStandby = [&] {
@@ -235,16 +243,11 @@ void PlayerWindow::showSettings() {
         const bool loginChanged = standby->isEnabled() &&
             standby->isChecked() != (previous.compare(standbyCommand, Qt::CaseInsensitive) == 0);
         const bool sessionChanged = sessionStandby->isEnabled() &&
-            sessionStandby->isChecked() != settings_->value("basic/standbyInSession", true).toBool();
+            sessionStandby->isChecked() != settings_->value("basic/standbyInSession", playerSessionDefault).toBool();
         if (!loginChanged && !sessionChanged) return true;
         const bool start = (sessionChanged && sessionStandby->isChecked()) || (loginChanged && standby->isChecked());
         const auto nativeExe = QDir::toNativeSeparators(standbyExe).toStdWString();
         if (loginChanged) {
-            QSettings state(playerStartupStateKey, QSettings::NativeFormat);
-            if (!rememberPlayerStartupChoice(state)) {
-                QMessageBox::warning(&dialog, tr("后台待机"), tr("无法更新后台待机设置。"));
-                return false;
-            }
             if (standby->isChecked()) startup.setValue(playerStartupName, standbyCommand);
             else startup.remove(playerStartupName);
             startup.sync();
@@ -426,7 +429,13 @@ void PlayerWindow::showSettings() {
     auto *cacheInfo=new QLabel(tr("索引记录关键帧和寻帧位置，避免重复扫描本地媒体；不缓存视频画面。网络直通不建立 VS 索引。路径、大小、修改时间变化会使用新索引。清除只处理该目录中的 ffindex / lwi 文件。"),&dialog);cacheInfo->setWordWrap(true);cache->addRow(cacheInfo);
     auto *associations=page();auto *associationFormats=new QListWidget(&dialog);associationFormats->setObjectName("playerAssociationFormats");const auto videoFormats=playerVideoExtensions(),audioFormats=playerAudioExtensions(),imageFormats=playerImageExtensions();const auto selected=settings_->value("associations/extensions").toStringList();for(const auto &extension:videoFormats+audioFormats+imageFormats){auto *item=new QListWidgetItem('.'+extension,associationFormats);item->setData(Qt::UserRole,extension);item->setCheckState(selected.contains(extension)?Qt::Checked:Qt::Unchecked);}associations->addRow(associationFormats);
     auto *choices=new QWidget(&dialog);auto *choiceRow=new QHBoxLayout(choices);choiceRow->setContentsMargins(0,0,0,0);const QStringList selections{tr("全选视频"),tr("全选音频"),tr("全选图片"),tr("全选所有"),tr("取消所有")};for(int n=0;n<5;++n){auto *button=new QPushButton(selections[n],&dialog);if(n==2)button->setObjectName("playerSelectImages");choiceRow->addWidget(button);connect(button,&QPushButton::clicked,&dialog,[=]{for(int row=0;row<associationFormats->count();++row){auto *item=associationFormats->item(row);const auto extension=item->data(Qt::UserRole).toString();item->setCheckState(n==3 || (n==0 && videoFormats.contains(extension)) || (n==1 && audioFormats.contains(extension)) || (n==2 && imageFormats.contains(extension))?Qt::Checked:Qt::Unchecked);}});}associations->addRow(choices);
-    auto *registerButton=new QPushButton(tr("注册所选格式到当前用户"),&dialog);registerButton->setObjectName("playerRegisterAssociations");associations->addRow(registerButton);connect(registerButton,&QPushButton::clicked,&dialog,[&]{QStringList extensions;for(int n=0;n<associationFormats->count();++n)if(associationFormats->item(n)->checkState()==Qt::Checked)extensions<<associationFormats->item(n)->data(Qt::UserRole).toString();if(registerPlayerAssociations(extensions,playerAssociationExecutable())){settings_->setValue("associations/extensions",extensions);setError(tr("格式已注册；请在 Windows 默认应用中选择 VS Player。"));}else setError(tr("文件关联注册失败。"));});
+    auto *registerButton=new QPushButton(tr("注册所选格式到当前用户"),&dialog);registerButton->setObjectName("playerRegisterAssociations");associations->addRow(registerButton);connect(registerButton,&QPushButton::clicked,&dialog,[&]{QStringList extensions;for(int n=0;n<associationFormats->count();++n)if(associationFormats->item(n)->checkState()==Qt::Checked)extensions<<associationFormats->item(n)->data(Qt::UserRole).toString();if(registerPlayerAssociations(extensions,playerAssociationExecutable())){settings_->setValue("associations/extensions",extensions);setError(extensions.isEmpty()?tr("已注销 VS Player 文件关联。"):tr("格式已注册；请在 Windows 默认应用中选择 VS Player。"));}else setError(tr("文件关联注册失败。"));});
+    auto *unregisterButton=new QPushButton(tr("注销 VS Player 的全部文件关联"),&dialog);
+    unregisterButton->setObjectName("playerUnregisterAssociations");associations->addRow(unregisterButton);
+    connect(unregisterButton,&QPushButton::clicked,&dialog,[=]{
+        for(int i=0;i<associationFormats->count();++i)associationFormats->item(i)->setCheckState(Qt::Unchecked);
+        registerButton->click();
+    });
     auto *defaultsButton=new QPushButton(tr("打开 Windows 默认应用…"),&dialog);associations->addRow(defaultsButton);connect(defaultsButton,&QPushButton::clicked,&dialog,[]{QDesktopServices::openUrl(QUrl("ms-settings:defaultapps"));});
     auto *thumbnailsInstall=new QPushButton(tr("安装所选格式的资源管理器缩略图"),&dialog);thumbnailsInstall->setObjectName("playerInstallThumbnails");associations->addRow(thumbnailsInstall);
     connect(thumbnailsInstall,&QPushButton::clicked,&dialog,[&]{QStringList extensions;for(int n=0;n<associationFormats->count();++n){auto *item=associationFormats->item(n);const auto ext=item->data(Qt::UserRole).toString();if(item->checkState()==Qt::Checked&&thumbnailExtensions().contains(ext))extensions<<ext;}QString error;if(installPlayerThumbnails(extensions,&error))QMessageBox::information(&dialog,tr("资源管理器缩略图"),tr("已安装到当前用户。重新打开文件夹以查看缩略图；不会修改默认打开程序。"));else QMessageBox::warning(&dialog,tr("资源管理器缩略图"),error);});
@@ -531,6 +540,9 @@ void PlayerWindow::showSettings() {
         settings_->setValue("theme/fontScale",fontScale->value());
         settings_->setValue("subtitle/naturalPgs", naturalPgs->isChecked());
         settings_->setValue("experimental/d3d12LinAlg",linalg->isChecked());
+#ifdef VSR_LITE_PLAYER
+        settings_->setValue("basic/autoCheckUpdates",autoCheck->isChecked());
+#endif
         settings_->setValue("experimental/d3d12",d3d12->isChecked());settings_->setValue("experimental/oversize",oversize->isChecked());settings_->setValue("playback/rememberTracks",rememberTracks->isChecked());settings_->setValue("playback/thumbnails",thumbnails->isChecked());settings_->setValue("audio/renderer",audioRenderer->currentData());settings_->setValue("audio/endpoint",audioDevice->currentData());settings_->setValue("audio/exclusive",audioExclusive->isChecked());settings_->setValue("performance/bufferMiB",bufferMiB->value());settings_->setValue("decode/softwarePreScaleHeight",preScale->currentData());settings_->setValue("screenshot/path",screenshotPath->text().trimmed());settings_->setValue("basic/language",language->currentData());settings_->setValue("basic/autoplay",autoplay->isChecked());settings_->setValue("theme/chineseFont",chineseFont->currentFont().family());settings_->setValue("theme/latinFont",latinFont->currentFont().family());settings_->setValue("theme/background",background->text());settings_->setValue("theme/opacity",opacity->value());settings_->setValue("theme/bottomTransparency",100-bottomTransparency->value());settings_->setValue("theme/menuOpacity",menuOpacity->value());settings_->setValue("theme/playlistTransparency",playlistTransparency->value());settings_->setValue("playback/remember",remember->isChecked());settings_->setValue("playback/multithread",multithread->isChecked());settings_->setValue("playback/arrows",arrows->currentData());settings_->setValue("playback/ctrlSeconds",ctrl->value());settings_->setValue("playback/ctrlAltSeconds",ctrlAlt->value());settings_->setValue("cache/path",cacheMode->currentIndex()==0?QString():QFileInfo(cachePath->text()).absoluteFilePath());settings_->setValue("player/volume",volume->value());settings_->setValue("subtitle/visible",subtitles->isChecked());settings_->setValue("performance/predecode",predecode->isChecked());settings_->setValue("performance/frames",frames->value());settings_->setValue("performance/resizeBeforeEnhance",resizeFirst->isChecked());for(int n=0;n<4;++n)settings_->setValue("performance/"+keys[n],limits[n]->value());settings_->setValue("player/core",core->currentData());settings_->setValue("decode/video",core->currentData());settings_->setValue("decode/audio",audioCore->currentData());settings_->setValue("decode/mode",hardware->currentData());settings_->setValue("decode/output",output->currentData());settings_->setValue("player/renderer",
 #ifdef VSR_LITE_PLAYER
         "VS"

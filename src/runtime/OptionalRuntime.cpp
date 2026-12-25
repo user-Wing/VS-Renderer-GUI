@@ -1,3 +1,4 @@
+#include "runtime/PortableLayout.h"
 #include "runtime/OptionalRuntime.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -5,8 +6,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QLockFile>
+#include <QRegularExpression>
 #include <QProcess>
-#include <QStandardPaths>
 #include <QTemporaryDir>
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -21,14 +22,22 @@ QString optionalRuntimeExecutable(const QString &component, const QString &progr
     const auto archive=QFileInfo::exists(packed)?packed:app.filePath(folder+component+".zip");
     QFile input(archive);if(!input.open(QIODevice::ReadOnly))return {};
     QCryptographicHash hash(QCryptographicHash::Sha256);if(!hash.addData(&input))return {};
-    const auto parent=QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation)+"/VSRenderer/runtime/"+component;
+    const auto parent=vsr::configFile("cache/runtime/")+component;
     const auto cache=parent+"/"+QString::fromLatin1(hash.result().toHex());
     const auto executable=cache+"/"+program;
-    if(!extract || (QFileInfo::exists(cache+"/.ready") && QFileInfo::exists(executable)))return executable;
+    if(!extract)return executable;
     const auto fail=[&](const QString &message){if(error)*error=message;return QString();};
     if(!QDir().mkpath(parent))return fail("Cannot create optional runtime cache");
-    QLockFile lock(cache+".lock");if(!lock.tryLock(30000))return fail("Optional runtime extraction is busy");
-    if(QFileInfo::exists(cache+"/.ready") && QFileInfo::exists(executable))return executable;
+    QLockFile lock(parent+"/extract.lock");if(!lock.tryLock(30000))return fail("Optional runtime extraction is busy");
+    const auto prune = [&] {
+        static const QRegularExpression hashName("^[a-f0-9]{64}$");
+        for(const auto &entry:QDir(parent).entryInfoList(QDir::Dirs|QDir::NoDotAndDotDot|QDir::NoSymLinks)){
+            if(entry.isJunction() || entry.filePath()==cache || !hashName.match(entry.fileName()).hasMatch())continue;
+            QDir old(entry.filePath());
+            if(old.exists(".ready") && (!old.exists(program) || old.remove(program)))old.removeRecursively();
+        }
+    };
+    if(QFileInfo::exists(cache+"/.ready") && QFileInfo::exists(executable)){prune();return executable;}
     QTemporaryDir staging(parent+"/extract-XXXXXX");if(!staging.isValid())return fail("Cannot stage optional runtime");
     QProcess process;
 #ifdef Q_OS_WIN
@@ -42,6 +51,6 @@ QString optionalRuntimeExecutable(const QString &component, const QString &progr
     QFile ready(staging.filePath(".ready"));if(!ready.open(QIODevice::WriteOnly))return fail(ready.errorString());ready.close();
     if(QFileInfo::exists(cache) && !QDir(cache).removeRecursively())return fail("Cannot replace incomplete optional runtime cache");
     if(!QDir().rename(staging.path(),cache))return fail("Cannot commit optional runtime cache");
-    staging.setAutoRemove(false);return executable;
+    staging.setAutoRemove(false);prune();return executable;
 }
 }

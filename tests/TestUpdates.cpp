@@ -162,6 +162,31 @@ private slots:
         release.sha256=QString(64,'0');PortableUpdater invalid;QSignalSpy bad(&invalid,&PortableUpdater::failed),badReady(&invalid,&PortableUpdater::prepared);invalid.prepare(release);QTRY_COMPARE_WITH_TIMEOUT(bad.size(),1,15000);QCOMPARE(badReady.size(),0);QVERIFY(bad.first().first().toString().contains("SHA-256"));
         PortableUpdater cancelled;QSignalSpy stopped(&cancelled,&PortableUpdater::prepared);cancelled.prepare(release);cancelled.close();QTest::qWait(100);QCOMPARE(stopped.size(),0);
     }
+    void portableInstallationCleansWork(){
+        QTemporaryDir dir;
+        const auto target=dir.filePath("portable with space");
+        write(target+"/vs-player.exe","old");
+        write(target+"/config/player.ini","keep");
+        const auto work=target+"/config/temp/vs-gui-update-ABC123";
+        const auto source=work+"/payload/wrapped";payload(source);
+        write(work+"/update.7z","package");
+        const auto script=work+"/apply-update.ps1";
+        QVERIFY(QFile::copy(tool("apply-update.ps1"),script));
+        QProcess helper;helper.setWorkingDirectory(dir.path());
+        helper.start("powershell.exe",{"-NoProfile","-ExecutionPolicy","Bypass","-File",script,"-ParentPid","0","-Source",source,"-Target",target,"-NoLaunch"});
+        QVERIFY(helper.waitForFinished(30000));QVERIFY2(helper.exitCode()==0,helper.readAllStandardError().constData());
+        QVERIFY(!QFileInfo::exists(work));
+        QFile ini(target+"/config/player.ini");QVERIFY(ini.open(QIODevice::ReadOnly));QCOMPARE(ini.readAll(),QByteArray("keep"));ini.close();
+        const auto cache=target+"/config/temp/components-abc123",staged=cache+"/staging-abc123/wrapper";
+        const auto plan=cache+"/install-plan.json";write(staged+"/aria2-next.exe","new");
+        write(cache+"/aria.7z","cache");
+        write(plan,QJsonDocument(QJsonArray{QJsonObject{{"id","aria2-next"},{"version","1"},{"source",staged}}}).toJson());
+        helper.start("powershell.exe",{"-NoProfile","-ExecutionPolicy","Bypass","-File",tool("apply-components.ps1"),"-ParentPid","0","-Plan",plan,"-Target",target,"-NoLaunch"});
+        QVERIFY(helper.waitForFinished(30000));QVERIFY2(helper.exitCode()==0,helper.readAllStandardError().constData());
+        QVERIFY(!QFileInfo::exists(cache));
+        QFile installed(target+"/tools/aria2-next/aria2-next.exe");
+        QVERIFY(installed.open(QIODevice::ReadOnly));QCOMPARE(installed.readAll(),QByteArray("new"));
+    }
     void fullDirectoryReplacement(){QTemporaryDir dir;const auto target=dir.filePath("portable with space"),source=dir.filePath("payload");payload(source);write(target+"/vs-player.exe","old");write(target+"/obsolete.dll","old");write(target+"/themes/custom/background.png","my background");write(target+"/shaders/custom/test.hlsl","my shader");write(target+"/player.ini","user settings");write(target+"/vpy/custom.vpy","user vpy");write(target+"/vpy/builtin/Anime.vpy","old builtin");write(target+"/cache/indexes/x.lwi","old cache");write(source+"/vpy/builtin/Anime.vpy","new builtin");
         QProcess apply;apply.start("powershell.exe",{"-NoProfile","-ExecutionPolicy","Bypass","-File",tool("apply-update.ps1"),"-ParentPid","0","-Source",source,"-Target",target,"-NoLaunch"});QVERIFY(apply.waitForFinished(20000));QVERIFY2(apply.exitCode()==0,apply.readAllStandardError().constData());
         for(const auto &entry:QList<QPair<QString,QByteArray>>{{"themes/custom/background.png","my background"},{"shaders/custom/test.hlsl","my shader"}}){QFile kept(target+"/"+entry.first);QVERIFY(kept.open(QIODevice::ReadOnly));QCOMPARE(kept.readAll(),entry.second);}

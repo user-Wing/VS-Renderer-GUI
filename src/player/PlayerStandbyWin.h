@@ -56,12 +56,12 @@ static BOOL vspStandbyExists(const wchar_t *exe) {
     return TRUE;
 }
 
-static BOOL vspKeepInSession(const wchar_t *directory) {
+static BOOL vspKeepInSession(const wchar_t *directory, BOOL defaultOn) {
     wchar_t config[8192], value[16];
     if (swprintf_s(config, 8192, L"%ls\\config\\player.ini", directory) < 0) return FALSE;
     if (GetFileAttributesW(config) == INVALID_FILE_ATTRIBUTES &&
         swprintf_s(config, 8192, L"%ls\\player.ini", directory) < 0) return FALSE;
-    GetPrivateProfileStringW(L"basic", L"standbyInSession", L"true", value, 16, config);
+    GetPrivateProfileStringW(L"basic", L"standbyInSession", defaultOn ? L"true" : L"false", value, 16, config);
     return _wcsicmp(value, L"false") && wcscmp(value, L"0");
 }
 

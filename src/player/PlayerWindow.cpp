@@ -141,13 +141,7 @@ PlayerWindow::PlayerWindow(bool standby) {
     }
     migratePlayerShortcuts(*settings_);
     language_=std::make_unique<PlayerLanguage>(settings_->value("basic/language","zh_CN").toString());
-    if (!settings_->contains("player/core")) settings_->setValue("player/core",
-#ifdef VSR_LITE_PLAYER
-        "3FP"
-#else
-        QSettings().value("player/core", "3FP")
-#endif
-    );
+    if (!settings_->contains("player/core")) settings_->setValue("player/core","3FP");
 #ifdef VSR_LITE_PLAYER
     if (!settings_->contains("player/animeStage")) settings_->setValue("player/animeStage",5);
 #endif

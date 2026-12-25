@@ -1,3 +1,4 @@
+#include "runtime/PortableLayout.h"
 #include "ui/AgentPage.h"
 #include "ui/AgentComposer.h"
 #include "ui/AgentChoicePopup.h"
@@ -47,7 +48,7 @@ class TestAgentUi final : public QObject {
     }
     static bool prepare(const QString &endpoint="http://127.0.0.1:1/v1") {
         AgentProvider provider;provider.id="test-source";provider.name=QStringLiteral("测试来源");provider.baseUrl=endpoint;provider.model="model-a";
-        const auto path=QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath("agent/providers.json");
+        const auto path=vsr::configFile("agent/providers.json");
         return AgentProviderStore::save(path,{provider});
     }
     static void screenshot(QWidget &widget,const QString &name) {
@@ -104,7 +105,7 @@ private slots:
 
     void modernChoicePopupsAndSourceSwitch() {
         AgentProvider first;first.id="first";first.name=QStringLiteral("这是一个很长的来源名称，用来验证省略显示以及完整提示");first.baseUrl="http://127.0.0.1:1/v1";first.model="model-a";auto second=first;second.id="second";second.name=QStringLiteral("第二来源");second.model="model-b";
-        const auto path=QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath("agent/providers.json");QVERIFY(AgentProviderStore::save(path,{first,second}));AgentSession session;AgentPage page(&session);page.resize(1120,800);page.show();QTest::qWait(40);
+        const auto path=vsr::configFile("agent/providers.json");QVERIFY(AgentProviderStore::save(path,{first,second}));AgentSession session;AgentPage page(&session);page.resize(1120,800);page.show();QTest::qWait(40);
         auto *source=page.findChild<QPushButton*>("agentProvider"),*model=page.findChild<QPushButton*>("agentModelButton");QVERIFY(source && model);QVERIFY(source->width()>=200);QVERIFY(source->toolTip().contains(first.name));QVERIFY(source->mapTo(&page,QPoint()).x()+source->width()<=model->mapTo(&page,QPoint()).x());
         QSignalSpy changed(&page,&AgentPage::providerModelChanged);source->click();auto *popup=qobject_cast<AgentChoicePopup*>(QApplication::activePopupWidget());QVERIFY(popup);QCOMPARE(popup->findChild<QLabel*>("agentChoiceTitle")->text(),QStringLiteral("选择来源"));auto *list=popup->findChild<QListWidget*>("agentChoiceList");QCOMPARE(list->count(),2);QVERIFY(list->item(0)->data(Qt::UserRole+1).toBool());screenshot(*popup,"ui-source-popup.png");QTest::keyClick(list,Qt::Key_Down);QTest::keyClick(list,Qt::Key_Return);QCOMPARE(changed.count(),1);QCOMPARE(session.provider().id,QString("second"));QTest::qWait(20);
         page.setModelCapabilities(capability());model->click();popup=qobject_cast<AgentChoicePopup*>(QApplication::activePopupWidget());QVERIFY(popup);list=popup->findChild<QListWidget*>("agentChoiceList");QVERIFY(list->count()>=2);screenshot(*popup,"ui-model-popup.png");const auto item=list->item(1);QTest::mouseClick(list->viewport(),Qt::LeftButton,Qt::NoModifier,list->visualItemRect(item).center());QCOMPARE(changed.count(),2);QCOMPARE(session.provider().model,QString("model-a"));QTest::qWait(20);
@@ -188,7 +189,7 @@ private slots:
             QVERIFY(page.conversationId()!=id);
             for(int i=0;i<list->count();++i)QVERIFY(list->item(i)->data(Qt::UserRole).toString()!=page.conversationId());
             for(int i=0;i<list->count();++i)QVERIFY(list->item(i)->data(Qt::UserRole).toString()!=id);
-            QVERIFY(!QFileInfo::exists(QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath("agent/conversations/"+id+".json")));
+            QVERIFY(!QFileInfo::exists(QDir(vsr::configFile("")).filePath("agent/conversations/"+id+".json")));
             page.findChild<QPushButton*>("agentNewConversation")->click(); const auto blank=page.conversationId();
             auto countBlank=[&]{int count=0;for(int i=0;i<list->count();++i)if(list->item(i)->data(Qt::UserRole).toString()==blank && !list->item(i)->isHidden())++count;return count;};
             QCOMPARE(countBlank(),1);

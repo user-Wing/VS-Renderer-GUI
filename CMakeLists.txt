@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(VSRenderer VERSION 1.2.4 LANGUAGES C CXX)
+project(VSRenderer VERSION 1.2.5 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -552,6 +552,7 @@ if(BUILD_TESTING)
         src/backend/ExportPipeline.cpp
         src/backend/ExportPipeline.h
     )
+    add_dependencies(vsr_export_tests VSExportWorker)
     target_include_directories(vsr_export_tests PRIVATE src)
     target_link_libraries(vsr_export_tests PRIVATE Qt6::Core Qt6::Widgets Qt6::Test)
     add_test(NAME export-command-compatibility COMMAND vsr_export_tests -o export-test-results.txt,txt)

@@ -1,3 +1,6 @@
+#include "runtime/PortableLayout.h"
+#include "runtime/RegistryCleanup.h"
+#include <QRegularExpression>
 #include "player/PlayerThumbnails.h"
 #include "player/PlayerAssociations.h"
 #include "image/RawFormats.h"
@@ -17,6 +20,20 @@ namespace {
 const QString clsid="{D3B7F520-726A-4AF5-9366-8CE2684B6192}";
 const QStringList handlers{"/shellex/{E357FCCD-A995-4576-B01F-234630154E96}/.","/shellex/{BB2E617C-0920-11D1-9A0B-00C04FC2D6C1}/."};
 void notify(const QString &root){if(root=="HKEY_CURRENT_USER\\Software")SHChangeNotify(SHCNE_ASSOCCHANGED,SHCNF_IDLIST|SHCNF_FLUSH,nullptr,nullptr);}
+void pruneThumbnails(const QString &keep={}){
+    static const QRegularExpression hash("^[a-f0-9]{20}$");
+    const auto legacy=QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)+"/VSPlayer/thumbnails";
+    for(const auto &path:{configFile("thumbnails"),legacy}){
+        if(QFileInfo(path).isJunction() || QFileInfo(path).isSymLink())continue;
+        for(const auto &entry:QDir(path).entryInfoList(QDir::Dirs|QDir::NoDotAndDotDot|QDir::NoSymLinks)){
+            if(entry.isJunction() || entry.filePath()==keep || !hash.match(entry.fileName()).hasMatch())continue;
+            QDir dir(entry.filePath());
+            if(!dir.exists("vsr-thumbnail-worker.exe") || !dir.remove("vsr-thumbnail.dll"))continue;
+            dir.removeRecursively();
+        }
+        QDir().rmdir(path);
+    }
+}
 // Read the import table without loading DLLs into the running player's process.
 QStringList imports(const QString &path){
     QFile file(path);if(!file.open(QIODevice::ReadOnly))return {};
@@ -39,12 +56,12 @@ QStringList thumbnailExtensions(){return playerVideoExtensions()+playerImageExte
 bool registerThumbnailProvider(const QStringList &extensions,const QString &library,const QString &root){
     if(extensions.isEmpty()||!QFileInfo(library).isFile())return false;
     for(const auto &extension:extensions)if(!thumbnailExtensions().contains(extension))return false;
-    QSettings classes(root+"\\Classes",QSettings::NativeFormat),backup(root+"\\VSPlayer\\ThumbnailBackup",QSettings::NativeFormat);
+    QSettings classes(root+"\\Classes",QSettings::NativeFormat),backup(root,QSettings::NativeFormat);
+    backup.beginGroup("VSPlayer/ThumbnailBackup");
     classes.setValue("CLSID/"+clsid+"/.","VS Player thumbnails");
     classes.setValue("CLSID/"+clsid+"/InprocServer32/.",QDir::toNativeSeparators(QFileInfo(library).absoluteFilePath()));
     classes.setValue("CLSID/"+clsid+"/InprocServer32/ThreadingModel","Apartment");
-    // Per-user COM activation uses the small adapter; decoding stays in the worker.
-    classes.setValue("CLSID/"+clsid+"/DisableProcessIsolation",1);
+    classes.remove("CLSID/"+clsid+"/DisableProcessIsolation");
     classes.remove("CLSID/"+clsid+"/AppID");
     classes.remove("AppID/"+clsid);
     for(const auto &extension:extensions){
@@ -61,16 +78,28 @@ bool registerThumbnailProvider(const QStringList &extensions,const QString &libr
     classes.sync();backup.sync();notify(root);return classes.status()==QSettings::NoError&&backup.status()==QSettings::NoError;
 }
 bool unregisterThumbnailProvider(const QString &root){
-    QSettings classes(root+"\\Classes",QSettings::NativeFormat),backup(root+"\\VSPlayer\\ThumbnailBackup",QSettings::NativeFormat);
+    QSettings classes(root+"\\Classes",QSettings::NativeFormat),backup(root,QSettings::NativeFormat);
+    backup.beginGroup("VSPlayer/ThumbnailBackup");
     for(const auto &extension:thumbnailExtensions())for(const auto &prefix:QStringList{"."+extension,"SystemFileAssociations/."+extension}){
         for(int n=0;n<handlers.size();++n){
             const auto key=prefix+handlers[n],saved=(n?"legacy/":QString())+prefix;
             if(classes.value(key).toString().compare(clsid,Qt::CaseInsensitive)==0){
-                if(backup.value(saved+"/existed").toBool())classes.setValue(key,backup.value(saved+"/value"));else classes.remove(prefix+handlers[n].left(handlers[n].size()-2));
+                if(backup.value(saved+"/existed").toBool())classes.setValue(key,backup.value(saved+"/value"));
+                else {
+                    classes.remove(key);
+                    removeEmptyKey(classes,key.chopped(2));
+                    removeEmptyKey(classes,prefix+"/shellex");
+                    removeEmptyKey(classes,prefix);
+                }
             }
         }
     }
-    classes.remove("CLSID/"+clsid);classes.remove("AppID/"+clsid);backup.clear();classes.sync();backup.sync();notify(root);return classes.status()==QSettings::NoError&&backup.status()==QSettings::NoError;
+    classes.remove("CLSID/"+clsid);classes.remove("AppID/"+clsid);classes.sync();
+    if(classes.status()!=QSettings::NoError)return false;
+    backup.endGroup();backup.remove("VSPlayer/ThumbnailBackup");removeEmptyKey(backup,"VSPlayer");
+    backup.sync();notify(root);
+    if(root=="HKEY_CURRENT_USER\\Software")pruneThumbnails();
+    return backup.status()==QSettings::NoError;
 }
 bool installPlayerThumbnails(const QStringList &extensions,QString *error){
     const auto fail=[&](const QString &text){if(error)*error=text;return false;};
@@ -98,10 +127,11 @@ bool installPlayerThumbnails(const QStringList &extensions,QString *error){
             discovered.insert(dependency);names<<dependency;resolved[dependency]=locate(dependency,QFileInfo(path).absolutePath());
         }
     }
-    const auto directory=QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)).filePath("VSPlayer/thumbnails/"+QString::fromLatin1(hash.result().toHex().left(20)));
+    const auto directory=configFile("thumbnails/"+QString::fromLatin1(hash.result().toHex().left(20)));
     if(!QDir().mkpath(directory))return fail(QCoreApplication::translate("PlayerWindow","无法创建缩略图组件目录。"));
     for(int i=0;i<names.size();++i){const auto target=QDir(directory).filePath(names[i]);if(!QFileInfo(target).isFile()&&!QFile::copy(paths[i],target))return fail(QCoreApplication::translate("PlayerWindow","无法安装缩略图组件：%1").arg(names[i]));}
     if(!registerThumbnailProvider(extensions,QDir(directory).filePath(names[0])))return fail(QCoreApplication::translate("PlayerWindow","缩略图处理器注册失败。"));
+    pruneThumbnails(directory);
     return true;
 }
 }

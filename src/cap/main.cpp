@@ -1,3 +1,5 @@
+#include <QMessageBox>
+#include "runtime/PortableSession.h"
 #include "runtime/PortableQtPlugins.h"
 #include "runtime/PortableLayout.h"
 #include "runtime/OptionalRuntime.h"
@@ -931,6 +933,11 @@ private:
 int main(int argc,char **argv) {
     vsr::registerPortableQtPlugins();
     QApplication app(argc,argv);
+    vsr::PortableSession session;
+    if (!session.start()) {
+        QMessageBox::warning(nullptr, "VS", QStringLiteral("请将软件放在可写目录中，无法在 config 下创建临时文件。"));
+        return 1;
+    }
     vsr::migratePortableLayout();
     if(app.arguments().contains("--capture-test")) {
         QString error;const auto image=cap::captureScreen(app.primaryScreen(),&error);

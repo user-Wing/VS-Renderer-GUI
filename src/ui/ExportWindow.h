@@ -84,6 +84,7 @@ private:
     QLineEdit *singleOutput_ = nullptr;
     QLabel *sourceLabel_ = nullptr;
     QPlainTextEdit *commandAdvice_ = nullptr;
+    std::weak_ptr<Job> failedJob_;
     QTimer *adviceTimer_ = nullptr;
     QHash<QString, QString> encoderChecks_;
     QJsonArray sourceStreams_;

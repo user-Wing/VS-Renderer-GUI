@@ -1,3 +1,4 @@
+#include "runtime/PortableLayout.h"
 #include "player/PlayerFfmpeg.h"
 #include "runtime/OptionalRuntime.h"
 #include "backend/ThreeFpApi.h"
@@ -37,7 +38,6 @@
 #include <QSaveFile>
 #include <QScreen>
 #include <QSpinBox>
-#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QUuid>
@@ -199,7 +199,7 @@ void PlayerImageTools::editImage() {
         PhotoCraftEditor::instance()->open(source_);return;
     }
     if(image.isNull()){emit errorOccurred(tr("无法准备编辑图片，图像为空或内存不足。"));return;}
-    const auto directory=QStandardPaths::writableLocation(QStandardPaths::CacheLocation)+"/photocraft-imports";
+    const auto directory=vsr::configFile("cache")+"/photocraft-imports";
     if(!QDir().mkpath(directory)){emit errorOccurred(tr("无法创建高精度图像交换目录。"));return;}
     const auto path=directory+"/"+QFileInfo(source_).completeBaseName().left(96)+"-VSP-view-copy-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+(large?".vspimage":floating?".tif":".png");
     auto error=std::make_shared<QString>();
@@ -566,7 +566,7 @@ void PlayerImageTools::recycleImage() {
     if(!QFile::moveToTrash(path)){emit errorOccurred(tr("无法移入回收站：%1").arg(path));return;}emit imageRemoved(path);
 }
 void PlayerImageTools::wallpaper() {
-    auto output=currentOutput();const auto directory=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+"/wallpaper";
+    auto output=currentOutput();const auto directory=vsr::configFile("wallpaper");
     if(!QDir().mkpath(directory)){emit errorOccurred(tr("无法创建桌面背景目录。"));return;}
     output.destination=directory+"/VSPlayer-wallpaper.bmp";
     const auto screen=window()->screen();output.size=transformedBounds(output).size().toSize().scaled(screen?screen->size()*screen->devicePixelRatio():QSize(3840,2160),Qt::KeepAspectRatio);startOutput(output,true);

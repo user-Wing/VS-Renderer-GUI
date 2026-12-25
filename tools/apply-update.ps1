@@ -15,7 +15,12 @@ $parentRoot = Split-Path -Parent $targetRoot
 $operationId = [guid]::NewGuid().ToString('N')
 $incoming = "$targetRoot.update-$operationId"
 $backup = "$targetRoot.previous-$operationId"
-$log = Join-Path (Split-Path -Parent $sourceRoot) 'update-result.txt'
+$temporaryRoot = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\')
+$portableWork = (Split-Path -Parent $temporaryRoot) -eq (Join-Path $targetRoot 'config\temp') -and
+    (Split-Path -Leaf $temporaryRoot) -match '^vs-gui-update-[A-Za-z0-9]{6}$' -and
+    ($sourceRoot -eq "$temporaryRoot\payload" -or (Split-Path -Parent $sourceRoot) -eq "$temporaryRoot\payload")
+$log = Join-Path $targetRoot 'config\update.log'
+$validated = $false
 $renamed = $false
 $installed = $false
 function Test-DownloadedArchive([string]$Path,[string]$Expected) {
@@ -26,7 +31,7 @@ function Test-DownloadedArchive([string]$Path,[string]$Expected) {
 }
 try {
     if (-not $parentRoot -or $targetRoot -eq [IO.Path]::GetPathRoot($targetRoot) -or
-        $sourceRoot.StartsWith("$targetRoot\", [StringComparison]::OrdinalIgnoreCase) -or
+        (!$portableWork -and $sourceRoot.StartsWith("$targetRoot\", [StringComparison]::OrdinalIgnoreCase)) -or
         $targetRoot.StartsWith("$sourceRoot\", [StringComparison]::OrdinalIgnoreCase) -or
         $sourceRoot -eq $targetRoot) { throw 'Invalid update directories' }
     foreach ($path in @($incoming,$backup)) {
@@ -39,6 +44,12 @@ try {
     foreach ($root in @($sourceRoot,$targetRoot)) {
         if ((Get-Item -LiteralPath $root).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse point directory rejected' }
         if (Get-ChildItem -LiteralPath $root -Recurse -Force | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | Select-Object -First 1) { throw 'Reparse point entry rejected' }
+    }
+    $validated = $true
+    if ($portableWork) {
+        Set-Location -LiteralPath $parentRoot
+        [Environment]::CurrentDirectory = $parentRoot
+        $env:TEMP=$env:TMP=Split-Path -Parent $temporaryRoot
     }
     # Only stop processes from this installation, including tray applications.
     $parentProcess = Get-Process -Id $ParentPid -ErrorAction SilentlyContinue
@@ -79,7 +90,7 @@ try {
             New-Item -ItemType Directory -Force -Path $destination | Out-Null
             if ($name -eq 'config') {
                 # Preserve user files while allowing packaged translations to update.
-                & robocopy.exe $userPath $destination /E /XC /XN /XO /COPY:DAT /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+                & robocopy.exe $userPath $destination /E /XC /XN /XO /COPY:DAT /R:2 /W:1 /NFL /NDL /NJH /NJS /NP /XD (Join-Path $userPath 'temp') /XF '*.lock' | Out-Null
                 if ($LASTEXITCODE -ge 8) { throw 'Configuration merge failed' }
             } else {
                 Get-ChildItem -LiteralPath $userPath -Force | Copy-Item -Destination $destination -Recurse -Force
@@ -92,7 +103,7 @@ try {
         New-Item -ItemType Directory -Path $shaderParent -Force | Out-Null
         Copy-Item -LiteralPath $customShaders -Destination $shaderParent -Recurse -Force
     }
-    Get-ChildItem -LiteralPath $targetRoot -Recurse -File | Where-Object { $_.Extension -in '.icc','.icm','.cube' -or $_.Name -eq 'settings.bin' -or $_.Name -like '*.vsr.json' } | ForEach-Object {
+    Get-ChildItem -LiteralPath $targetRoot -Recurse -File | Where-Object { !$_.FullName.StartsWith("$targetRoot\config\",[StringComparison]::OrdinalIgnoreCase) -and ($_.Extension -in '.icc','.icm','.cube' -or $_.Name -eq 'settings.bin' -or $_.Name -like '*.vsr.json') } | ForEach-Object {
         $destination = Join-Path $incoming $_.FullName.Substring($targetRoot.Length + 1)
         New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
         Copy-Item -LiteralPath $_.FullName -Destination $destination -Force
@@ -101,8 +112,8 @@ try {
     $renamed = $true
     Move-Item -LiteralPath $incoming -Destination $targetRoot
     $installed = $true
+    New-Item -ItemType Directory -Path (Join-Path $targetRoot 'config\temp') -Force | Out-Null
     "Installed successfully" | Set-Content -LiteralPath $log -Encoding UTF8
-    Copy-Item -LiteralPath $log -Destination (Join-Path $targetRoot 'update.log') -Force
     if (-not $NoLaunch) { Start-Process -FilePath (Join-Path $targetRoot $Launch) -WorkingDirectory $targetRoot -WindowStyle Normal }
     # Only remove validated updater-generated sibling directories after commit.
     $backupPattern = '^' + [regex]::Escape((Split-Path -Leaf $targetRoot)) + '\.previous-[a-f0-9]{32}$'
@@ -115,8 +126,7 @@ try {
     if ($DownloadedArchive -and (Test-Path -LiteralPath $DownloadedArchive -PathType Leaf) -and $ArchiveSha256 -match '^[a-fA-F0-9]{64}$') {
         if (Test-DownloadedArchive $DownloadedArchive $ArchiveSha256) { Remove-Item -LiteralPath $DownloadedArchive -Force }
     }
-    $temporaryRoot = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\')
-    if ((Split-Path -Parent $temporaryRoot) -eq [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') -and
+    if (!$portableWork -and (Split-Path -Parent $temporaryRoot) -eq [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') -and
         (Split-Path -Leaf $temporaryRoot) -match '^vs-gui-update-[A-Za-z0-9]+$' -and
         $sourceRoot.StartsWith("$temporaryRoot\", [StringComparison]::OrdinalIgnoreCase)) {
         Remove-Item -LiteralPath $temporaryRoot -Recurse -Force
@@ -126,8 +136,12 @@ try {
     if ($renamed -and -not $installed -and -not (Test-Path -LiteralPath $targetRoot)) {
         Move-Item -LiteralPath $backup -Destination $targetRoot
     }
-    "Update failed: $($_.Exception.Message)" | Set-Content -LiteralPath $log -Encoding UTF8
-    if (Test-Path -LiteralPath $targetRoot) { Copy-Item -LiteralPath $log -Destination (Join-Path $targetRoot 'update.log') -Force }
+    if ($validated -and !$installed -and (Test-Path -LiteralPath $targetRoot)) {
+        if (Test-Path -LiteralPath $incoming) { Remove-Item -LiteralPath $incoming -Recurse -Force }
+        if ($portableWork -and (Test-Path -LiteralPath $temporaryRoot)) { Remove-Item -LiteralPath $temporaryRoot -Recurse -Force }
+        New-Item -ItemType Directory -Path (Join-Path $targetRoot 'config') -Force | Out-Null
+        "Update failed: $($_.Exception.Message)" | Set-Content -LiteralPath $log -Encoding UTF8
+    }
     if (-not $NoLaunch) {
         Add-Type -AssemblyName System.Windows.Forms
         [System.Windows.Forms.MessageBox]::Show("$($_.Exception.Message)`n$log", 'VS GUI update') | Out-Null

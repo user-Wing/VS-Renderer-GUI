@@ -31,6 +31,7 @@ public:
                                      QString *hardwareEncoder = nullptr);
     static bool isVideoEnhancer(const QString &command);
     static QString videoEnhancerError();
+    static QString failureAdvice(const QString &stderrText);
     bool start(const ExportPlan &plan);
     bool isRunning() const;
     void cancel();
@@ -49,6 +50,7 @@ private:
     void startSegment(const QByteArray &timing);
     QByteArray progressBuffer_;
     QByteArray producerBuffer_;
+    QByteArray ffmpegErrors_;
     qint64 frames_ = 0;
     qint64 outputMicroseconds_ = 0;
     bool stopping_ = false;

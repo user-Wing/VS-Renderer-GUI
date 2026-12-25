@@ -259,7 +259,7 @@ AI 可通过 `send_agent_message` 向子会话补充要求，子智能体也能�
 
 ## 数据与兼容边界
 
-Agent 数据位于 Windows 应用数据目录下的 `VSRenderer/VS Renderer/agent/`，通常为 `%APPDATA%\VSRenderer\VS Renderer\agent\`。
+Agent 数据保存在程序旁的 `config/agent/`。首次运行 Renderer 时会迁入旧版数据，同名现有文件优先保留。请勿将此目录随程序分发。
 
 | 文件或目录 | 内容 |
 | --- | --- |

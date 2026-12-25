@@ -1,3 +1,4 @@
+#include "runtime/PortableLayout.h"
 #include "update/ComponentDownloads.h"
 #include "update/PortableUpdater.h"
 #include <QApplication>
@@ -31,6 +32,35 @@
 namespace vsr {
 namespace {
 const QStringList ids{"VS-GUI","ffmpeg","mkvtoolnix","MadVR","LAV-Filters","aria2-next","AI-Subtitles","mpv-shaders","NCNN"};
+// Legacy versions shared these disposable caches between installations.
+// Only clean them on request. Never include projects, imports or credentials.
+bool clearLegacyCaches(){
+    const QDir base(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation));
+    bool ok=true;
+    const auto clear=[&](const QString &name){
+        const QFileInfo entry(base.filePath(name));
+        if(!entry.isDir())return;
+        if(entry.canonicalFilePath().compare(QDir::cleanPath(base.canonicalPath()+"/"+name),Qt::CaseInsensitive) ||
+           entry.isJunction() || entry.isSymLink()){ok=false;return;}
+        ok=QDir(entry.filePath()).removeRecursively() && ok;
+    };
+    clear("VSRenderer/VS Renderer/community-webview");
+    for(const auto &app:QStringList{"VS Renderer","VS Player"}){
+        const auto root="VSRenderer/"+app+"/cache/";
+        for(const auto &name:{"hlsl","bluray","bluray-menu"})clear(root+name);
+        const QDir components(base.filePath(root+"components"));
+        if(!components.exists())continue;
+        if(components.canonicalPath().compare(base.canonicalPath()+"/"+root+"components",Qt::CaseInsensitive)){ok=false;continue;}
+        for(const auto &entry:components.entryInfoList({"staging-??????"},QDir::Dirs|QDir::NoSymLinks))
+            clear(root+"components/"+entry.fileName());
+        for(const auto &file:components.entryList({"*.7z","*.zip","*.exe","*.partial","*.aria2"},QDir::Files|QDir::NoSymLinks))
+            ok=QFile::remove(components.filePath(file)) && ok;
+        QDir().rmdir(components.path());
+    }
+    clear("cache/VSRenderer/runtime/awj");
+    clear("cache/VSRenderer/runtime/mkvtoolnix");
+    return ok;
+}
 QString title(const QString &id){return id=="VS-GUI"?QStringLiteral("软件本体"):id=="AI-Subtitles"?QStringLiteral("AI 实时字幕 · Qwen3-ASR"):id;}
 QString tool(const QString &name){return QDir(QCoreApplication::applicationDirPath()).filePath("tools/"+QString(name.startsWith("7z")?"7z/":name.startsWith("aria2")?"aria2-next/":"update/")+name);}
 QJsonObject json(const QString &path){QFile f(path);return f.open(QIODevice::ReadOnly)?QJsonDocument::fromJson(f.readAll()).object():QJsonObject();}
@@ -45,8 +75,8 @@ QString fileVersion(const QString &path){
 }
 }
 ComponentDownloads::ComponentDownloads(QWidget *parent):QWidget(parent),network_(new QNetworkAccessManager(this)){
-    setObjectName("componentDownloads");cache_=QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)).filePath("components");QDir().mkpath(cache_);
-    auto *layout=new QVBoxLayout(this);auto *bar=new QHBoxLayout;bar->addWidget(new QLabel(tr("Full 版 · 软件与组件下载"),this));bar->addStretch();automatic_=new QCheckBox(tr("自动下载最新版本"),this);automatic_->setObjectName("componentAutomatic");bar->addWidget(automatic_);auto *refreshButton=new QPushButton(tr("刷新版本"),this);bar->addWidget(refreshButton);auto *clean=new QPushButton(tr("清理本地缓存"),this);bar->addWidget(clean);layout->addLayout(bar);
+    setObjectName("componentDownloads");
+    auto *layout=new QVBoxLayout(this);auto *bar=new QHBoxLayout;bar->addWidget(new QLabel(tr("Full 版 · 软件与组件下载"),this));bar->addStretch();automatic_=new QCheckBox(tr("自动下载最新版本"),this);automatic_->setObjectName("componentAutomatic");bar->addWidget(automatic_);auto *refreshButton=new QPushButton(tr("刷新版本"),this);bar->addWidget(refreshButton);auto *clean=new QPushButton(tr("清理本地缓存"),this);clean->setToolTip(tr("同时清理旧版 WebView2、组件、蓝光和着色器缓存。"));bar->addWidget(clean);layout->addLayout(bar);
     table_=new QTreeWidget(this);table_->setObjectName("componentVersions");table_->setUniformRowHeights(true);table_->setHeaderLabels({tr("组件 / 可下载的程序包"),tr("版本"),tr("本地版本"),tr("大小")});table_->header()->setSectionResizeMode(0,QHeaderView::Stretch);table_->setColumnWidth(1,100);table_->setColumnWidth(2,105);table_->setColumnWidth(3,90);layout->addWidget(table_,1);
     for(const auto &id:ids){auto *group=new QTreeWidgetItem(table_);group->setText(0,title(id));group->setData(0,Qt::UserRole,id);groups_[id]=group;}
     auto *actions=new QHBoxLayout;auto *download=new QPushButton(tr("下载所选版本"),this);download->setObjectName("componentDownload");actions->addWidget(download);apply_=new QPushButton(tr("应用组件并重启"),this);apply_->setEnabled(false);actions->addWidget(apply_);softwareButton_=new QPushButton(tr("安装已下载的新版本本体"),this);softwareButton_->setEnabled(false);actions->addWidget(softwareButton_);actions->addStretch();layout->addLayout(actions);
@@ -54,7 +84,13 @@ ComponentDownloads::ComponentDownloads(QWidget *parent):QWidget(parent),network_
     connect(refreshButton,&QPushButton::clicked,this,&ComponentDownloads::refresh);connect(automatic_,&QCheckBox::toggled,this,[this](bool checked){if(checked)refresh();});
     connect(table_, &QTreeWidget::itemExpanded, this, &ComponentDownloads::populateVersions);
     connect(download,&QPushButton::clicked,this,[this]{if(downloading_)return;const auto *item=table_->currentItem();if(!item || item->parent()==nullptr)return;const auto id=item->parent()->data(0,Qt::UserRole).toString();const int index=item->data(0,Qt::UserRole).toInt();queue_={releases_[id].at(index)};downloadNext();});
-    connect(clean,&QPushButton::clicked,this,[this]{if(downloading_){status_->setText(tr("下载/验证期间不能清理缓存。"));return;}int removed=0;for(const auto &name:QDir(cache_).entryList({"*.7z","*.zip","*.exe","*.partial","*.aria2"},QDir::Files))removed+=QFile::remove(QDir(cache_).filePath(name));status_->setText(tr("已清理 %1 个下载缓存文件；已安装组件保留。").arg(removed));software_={};softwareButton_->setEnabled(false);});
+    connect(clean,&QPushButton::clicked,this,[this]{
+        if(downloading_){status_->setText(tr("下载/验证期间不能清理缓存。"));return;}
+        if(work_ && !work_->remove()){status_->setText(tr("部分下载缓存被占用，请稍后重试。"));return;}
+        work_.reset();cache_.clear();staging_.clear();plan_={};software_={};
+        apply_->setEnabled(false);softwareButton_->setEnabled(false);
+        status_->setText(clearLegacyCaches()?tr("已清理下载包和暂存目录，已安装组件保留。"):tr("部分下载缓存被占用，请稍后重试。"));
+    });
     connect(apply_,&QPushButton::clicked,this,&ComponentDownloads::installComponents);connect(softwareButton_,&QPushButton::clicked,this,&ComponentDownloads::installSoftware);
     process_.setProcessChannelMode(QProcess::MergedChannels);
 #ifdef Q_OS_WIN
@@ -119,16 +155,23 @@ void ComponentDownloads::populateVersions(QTreeWidgetItem *group)
 }
 void ComponentDownloads::finishRefresh(){status_->setText(tr("版本列表已刷新；展开组件选择版本。缺少程序包的分类可悬停查看原因。"));if(automatic_->isChecked()){for(const auto &id:ids)if(!releases_[id].isEmpty() && newer(releases_[id].first().version,localVersion(id)))queue_<<releases_[id].first();if(queue_.isEmpty())status_->setText(tr("本地版本不低于可下载的最新版本，无需下载。"));else downloadNext();}}
 QString ComponentDownloads::cacheFile(const ComponentRelease &r)const{return QDir(cache_).filePath(r.id+"-"+r.sha256.left(12)+"-"+QFileInfo(r.path).fileName());}
-void ComponentDownloads::fail(const QString &message){queue_.clear();downloading_=false;process_.disconnect(this);status_->setText(tr("组件下载失败：%1").arg(message));apply_->setEnabled(!plan_.isEmpty());}
+void ComponentDownloads::fail(const QString &message){if(!staging_.isEmpty()){QDir(staging_).removeRecursively();staging_.clear();}queue_.clear();downloading_=false;process_.disconnect(this);status_->setText(tr("组件下载失败：%1").arg(message));apply_->setEnabled(!plan_.isEmpty());}
 void ComponentDownloads::downloadNext(){
-    if(queue_.isEmpty()){downloading_=false;apply_->setEnabled(!plan_.isEmpty());status_->setText(tr("下载验证完成。缓存：%1；已暂存组件需应用并重启。").arg(cache_));return;}downloading_=true;selected_=queue_.takeFirst();archive_=cacheFile(selected_);status_->setText(tr("正在下载 %1 %2…").arg(title(selected_.id),selected_.version));apply_->setEnabled(false);
+    if(queue_.isEmpty()){downloading_=false;apply_->setEnabled(!plan_.isEmpty());status_->setText(tr("下载验证完成。缓存：%1。请在关闭前应用组件，关闭后自动清理。").arg(cache_));return;}
+    if(!work_){
+        QDir().mkpath(configFile("temp"));
+        work_=std::make_unique<QTemporaryDir>(configFile("temp/components-XXXXXX"));
+        if(!work_->isValid()){work_.reset();fail(tr("无法创建下载目录。"));return;}
+        cache_=work_->path();
+    }
+    downloading_=true;selected_=queue_.takeFirst();archive_=cacheFile(selected_);status_->setText(tr("正在下载 %1 %2…").arg(title(selected_.id),selected_.version));apply_->setEnabled(false);
     if(QFileInfo(archive_).isFile()){verify();return;}process_.disconnect(this);connect(&process_,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){if(error==QProcess::FailedToStart)fail(process_.errorString());});
     connect(&process_,&QProcess::finished,this,[this](int code,QProcess::ExitStatus state){if(code || state!=QProcess::NormalExit){fail(QString::fromLocal8Bit(process_.readAllStandardOutput()));return;}verify();});
     process_.start(tool("aria2-next.exe"),{"--no-conf=true","--check-certificate=true","--continue=true","--max-connection-per-server=4","--split=4","--max-tries=3","--retry-wait=2","--file-allocation=none","--auto-file-renaming=false","--allow-overwrite=true","--dir="+cache_,"--out="+QFileInfo(archive_+".partial").fileName(),selected_.url.toString(QUrl::FullyEncoded)});
 }
 void ComponentDownloads::verify(){
     const auto path=QFileInfo::exists(archive_)?archive_:archive_+".partial";if(QFileInfo(path).size()!=selected_.size){fail(tr("文件大小不匹配：%1").arg(path));return;}status_->setText(tr("正在校验 %1 SHA-256…").arg(title(selected_.id)));auto *watcher=new QFutureWatcher<QString>(this);
-    connect(watcher,&QFutureWatcher<QString>::finished,this,[this,watcher,path]{const auto hash=watcher->result();watcher->deleteLater();if(hash!=selected_.sha256){QFile::remove(path);fail(tr("SHA-256 不匹配，包未安装；请重新下载。"));return;}if(path!=archive_ && !QFile::rename(path,archive_)){fail(tr("缓存重命名失败"));return;}if(selected_.id=="VS-GUI"){if(!newer(selected_.version,VSR_VERSION)){QMessageBox::information(this,tr("旧版本本体仅下载"),tr("当前版本 %1，不会降级更新到 %2。包已经下载到：\n%3").arg(VSR_VERSION,selected_.version,archive_));}else {software_=selected_;softwareButton_->setEnabled(true);}finishDownload();}else unpack();});watcher->setFuture(QtConcurrent::run([path]{return digest(path);}));
+    connect(watcher,&QFutureWatcher<QString>::finished,this,[this,watcher,path]{const auto hash=watcher->result();watcher->deleteLater();if(hash!=selected_.sha256){QFile::remove(path);fail(tr("SHA-256 不匹配，包未安装；请重新下载。"));return;}if(path!=archive_ && !QFile::rename(path,archive_)){fail(tr("缓存重命名失败"));return;}if(selected_.id=="VS-GUI"){if(!newer(selected_.version,VSR_VERSION)){QMessageBox::information(this,tr("旧版本本体仅下载"),tr("当前版本 %1，不会降级更新到 %2。关闭前请另存下载包，缓存位置：\n%3").arg(VSR_VERSION,selected_.version,archive_));}else {software_=selected_;softwareButton_->setEnabled(true);}finishDownload();}else unpack();});watcher->setFuture(QtConcurrent::run([path]{return digest(path);}));
 }
 void ComponentDownloads::unpack(){
     QTemporaryDir temp(QDir(cache_).filePath("staging-XXXXXX"));if(!temp.isValid()){fail(tr("不能创建解压目录"));return;}temp.setAutoRemove(false);staging_=temp.path();
@@ -152,7 +195,7 @@ QString ComponentDownloads::payloadDirectory(const QString &id,const QString &ro
     const QString primary=id=="AI-Subtitles"?"ai-subtitles.json":id=="ffmpeg"?"ffmpeg.exe":id=="mkvtoolnix"?"mkvmerge.exe":id=="MadVR"?"madVR64.ax":id=="LAV-Filters"?"LAVVideo.ax":"aria2-next.exe";QStringList found;QDirIterator it(root,{primary},QDir::Files|QDir::NoSymLinks,QDirIterator::Subdirectories);
     while(it.hasNext()){const auto file=it.next();if(id=="AI-Subtitles"){const auto folder=QFileInfo(file).absolutePath();const auto manifest=json(file);if(manifest.value("version").toInt()==2 && QFileInfo(QDir(folder).filePath("runtime/python/python.exe")).isFile() && QFileInfo(QDir(folder).filePath("models/conv_frontend.onnx")).isFile())found<<folder;continue;}if(!x64(file))continue;const auto folder=QFileInfo(file).absolutePath();bool complete=true;const auto needed=id=="LAV-Filters"?QStringList{"LAVAudio.ax","LAVSplitter.ax"}:id=="MadVR"?QStringList{"madHcCtrl.exe"}:QStringList{};for(const auto &name:needed)complete&=QFileInfo(QDir(folder).filePath(name)).isFile();if(complete)found<<folder;}return found.size()==1?found.first():QString();
 }
-void ComponentDownloads::extracted(){const auto payload=payloadDirectory(selected_.id,staging_);if(payload.isEmpty()){fail(tr("没有找到唯一完整的 64 位组件目录/主程序；包未安装：%1").arg(archive_));return;}for(int i=plan_.size()-1;i>=0;--i)if(plan_[i].toObject().value("id").toString()==selected_.id)plan_.removeAt(i);plan_<<QJsonObject{{"id",selected_.id},{"version",selected_.version},{"source",payload},{"archive",archive_},{"sha256",selected_.sha256}};emit componentPrepared(selected_.id,selected_.version,payload);finishDownload();}
+void ComponentDownloads::extracted(){const auto payload=payloadDirectory(selected_.id,staging_);if(payload.isEmpty()){fail(tr("没有找到唯一完整的 64 位组件目录/主程序；包未安装：%1").arg(archive_));return;}for(int i=plan_.size()-1;i>=0;--i)if(plan_[i].toObject().value("id").toString()==selected_.id)plan_.removeAt(i);plan_<<QJsonObject{{"id",selected_.id},{"version",selected_.version},{"source",payload},{"archive",archive_},{"sha256",selected_.sha256}};staging_.clear();emit componentPrepared(selected_.id,selected_.version,payload);finishDownload();}
 void ComponentDownloads::finishDownload(){downloadNext();}
 void ComponentDownloads::installSoftware(){if(software_.id.isEmpty() || !newer(software_.version,VSR_VERSION) || downloading_)return;PortableUpdater updater(this);updater.prepareLocal({software_.version,software_.sha256,software_.url,software_.size},cacheFile(software_));updater.exec();}
 void ComponentDownloads::installComponents(){
@@ -162,6 +205,6 @@ void ComponentDownloads::installComponents(){
 #ifdef Q_OS_WIN
     helper.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args){args->flags|=CREATE_NO_WINDOW;});
 #endif
-    helper.setProgram("powershell.exe");helper.setArguments({"-NoProfile","-ExecutionPolicy","Bypass","-WindowStyle","Hidden","-File",tool("apply-components.ps1"),"-ParentPid",QString::number(QCoreApplication::applicationPid()),"-Plan",planPath,"-Target",QCoreApplication::applicationDirPath(),"-Launch",QFileInfo(QCoreApplication::applicationFilePath()).fileName()});if(!helper.startDetached()){fail(tr("无法启动组件安装"));return;}qApp->closeAllWindows();qApp->quit();
+    helper.setProgram("powershell.exe");helper.setArguments({"-NoProfile","-ExecutionPolicy","Bypass","-WindowStyle","Hidden","-File",tool("apply-components.ps1"),"-ParentPid",QString::number(QCoreApplication::applicationPid()),"-Plan",planPath,"-Target",QCoreApplication::applicationDirPath(),"-Launch",QFileInfo(QCoreApplication::applicationFilePath()).fileName()});if(!helper.startDetached()){fail(tr("无法启动组件安装"));return;}work_->setAutoRemove(false);qApp->closeAllWindows();qApp->quit();
 }
 }

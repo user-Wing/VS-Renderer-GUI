@@ -1,3 +1,7 @@
+#include <QMessageBox>
+#include "runtime/PortableSession.h"
+#include "runtime/RegistryCleanup.h"
+#include <QStandardPaths>
 #include "runtime/PortableQtPlugins.h"
 #include "runtime/PortableLayout.h"
 #include "app/MainWindow.h"
@@ -16,7 +20,6 @@
 #include <QLocalSocket>
 #include <QLockFile>
 #include <QSaveFile>
-#include <QStandardPaths>
 #include <QTimer>
 
 namespace {
@@ -54,15 +57,34 @@ int main(int argc, char *argv[])
 {
     vsr::registerPortableQtPlugins();
     QApplication app(argc, argv);
+    vsr::PortableSession session;
+    if (!session.start()) {
+        QMessageBox::warning(nullptr, "VS", QStringLiteral("请将软件放在可写目录中，无法在 config 下创建临时文件。"));
+        return 1;
+    }
     vsr::migratePortableLayout();
     QApplication::setApplicationName(QStringLiteral("VS Renderer"));
     QApplication::setOrganizationName(QStringLiteral("VSRenderer"));
     QApplication::setApplicationVersion(QStringLiteral(VSR_VERSION));
-    if (!QFileInfo::exists(vsr::configFile("renderer.ini"))) {
-        QSettings legacy;
+    {
+        QSettings legacy("HKEY_CURRENT_USER\\Software", QSettings::NativeFormat);
+        legacy.beginGroup("VSRenderer/VS Renderer");
         auto target = vsr::rendererSettings();
-        for (const auto &key : legacy.allKeys()) target.setValue(key, legacy.value(key));
+        for (const auto &key : legacy.allKeys())
+            if (!target.contains(key)) target.setValue(key, legacy.value(key));
+        target.sync();
+        legacy.endGroup();
+        if (target.status() == QSettings::NoError) {
+            legacy.remove("VSRenderer/VS Renderer");
+            vsr::removeEmptyKey(legacy, "VSRenderer");
+        }
     }
+    const QDir local(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/VSRenderer");
+    vsr::migrateEntry(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/agent", vsr::configFile("agent"));
+    vsr::migrateEntry(local.filePath("recovery"), vsr::configFile("recovery"));
+    if (!local.exists("export-jobs/worker.lock") && !qEnvironmentVariableIsSet("VSR_EXPORT_ROOT"))
+        vsr::migrateEntry(local.filePath("export-jobs"), vsr::configFile("export-jobs"));
+    vsr::migrateEntry(local.filePath("VS Renderer/community-post-draft.json"), vsr::configFile("community-post-draft.json"));
     app.setWindowIcon(QIcon(QStringLiteral(":/icons/renderer.ico")));
 
     QFont font(QStringLiteral("Comic Sans MS"));
@@ -92,9 +114,7 @@ int main(int argc, char *argv[])
     }
     vsr::MainWindow window;
     window.show();
-    const QDir profile(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation));
-    profile.mkpath(".");
-    QLockFile exportPipeLock(profile.filePath("export-command.lock"));
+    QLockFile exportPipeLock(vsr::configFile("export-command.lock"));
     exportPipeLock.setStaleLockTime(0);
     QLocalServer exportServer;
     exportServer.setSocketOptions(QLocalServer::UserAccessOption);

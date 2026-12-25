@@ -1,3 +1,4 @@
+#include "runtime/PortableLayout.h"
 #include "app/MainWindow.h"
 #include "agent/AgentSession.h"
 #include "agent/AgentProvider.h"
@@ -160,7 +161,7 @@ private slots:
         QProcess ff;if(realSource.isEmpty())ff.start(QDir(QCoreApplication::applicationDirPath()).filePath("ffmpeg.exe"),{"-v","error","-loop","1","-i",png,"-t","1","-r","24","-c:v","ffv1","-pix_fmt","yuv444p12le","-colorspace","bt709","-color_primaries","bt709","-color_trc","bt709",source});
         if(realSource.isEmpty()){QVERIFY(ff.waitForFinished(15000));QCOMPARE(ff.exitCode(),0);}
         auto textProvider=provider;textProvider.id="harness-vision-test";textProvider.name="Harness Vision Test";textProvider.model="our-free-model/amd/MiMo-V2.6-Flash";
-        QVERIFY(AgentProviderStore::save(QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath("agent/providers.json"),{textProvider}));QSettings().setValue("agent/providerId",textProvider.id);
+        QVERIFY(AgentProviderStore::save(vsr::configFile("agent/providers.json"),{textProvider}));QSettings().setValue("agent/providerId",textProvider.id);
         MainWindow window;window.show();
         QTRY_VERIFY_WITH_TIMEOUT(!window.agentSession_->provider().modelCapability.isEmpty(),15000);QVERIFY(!window.agentSession_->toolAvailable("inspect_video_frame"));
         window.agentPage_->selectModel(provider.model);QTRY_VERIFY_WITH_TIMEOUT(window.agentSession_->toolAvailable("inspect_video_frame"),15000);
@@ -198,7 +199,7 @@ private slots:
         const auto outputDir = artifacts.isEmpty() ? dir.path() : artifacts; QDir().mkpath(outputDir);
         const auto source = fixture(outputDir); QVERIFY(!source.isEmpty());
         const auto project = QDir(outputDir).filePath("deepseek-project.vsr.json"), preset = QDir(outputDir).filePath("deepseek-preset.vpy");
-        QVERIFY(AgentProviderStore::save(QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath("agent/providers.json"), providers, &error));
+        QVERIFY(AgentProviderStore::save(vsr::configFile("agent/providers.json"), providers, &error));
         QSettings().setValue("agent/providerId", providers.first().id);
         MainWindow window; window.show(); window.selectPage(4);
         auto *session = window.agentSession_; session->clear(); session->setProvider(providers.first());
@@ -292,7 +293,7 @@ private slots:
     }
     void routerErrorsRetainInputWithoutStartingModel() {
         QTemporaryDir directory;QString error;
-        const auto providerPath=QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath("agent/providers.json");QFile previous(providerPath);const bool existed=previous.exists();QByteArray bytes;if(previous.open(QIODevice::ReadOnly))bytes=previous.readAll();previous.close();const auto selected=QSettings().value("agent/providerId");
+        const auto providerPath=vsr::configFile("agent/providers.json");QFile previous(providerPath);const bool existed=previous.exists();QByteArray bytes;if(previous.open(QIODevice::ReadOnly))bytes=previous.readAll();previous.close();const auto selected=QSettings().value("agent/providerId");
         const auto restore=qScopeGuard([&]{if(existed){QFile file(providerPath);if(file.open(QIODevice::WriteOnly))file.write(bytes);}else QFile::remove(providerPath);if(selected.isValid())QSettings().setValue("agent/providerId",selected);else QSettings().remove("agent/providerId");});
         AgentProvider provider{"router-test","Router test","http://127.0.0.1:1/v1",{},"router-model",{}};QVERIFY(AgentProviderStore::save(providerPath,{provider},&error));QSettings().setValue("agent/providerId",provider.id);
         MainWindow window;window.show();window.selectPage(4);window.agentSession_->clear();window.agentSession_->setAccessMode(AgentAccessMode::SoftwareOnly);auto *input=window.agentPage_->findChild<QPlainTextEdit*>("agentInput");auto *send=window.agentPage_->findChild<QPushButton*>("agentSend");QVERIFY(input && send);
@@ -356,7 +357,7 @@ private slots:
         const auto capability = resolved.last()[2].toJsonObject(); QCOMPARE(capability.value("model").toString(), provider.model);
         QVERIFY(capability.value("models").toArray().contains(provider.model)); QVERIFY(capability.value("status").toString() != "error");
         provider.modelCapability = capability; provider.reasoningEffort = capability.value("supportsOff").toBool() ? QStringLiteral("off") : capability.value("levels").toArray().contains("low") ? QStringLiteral("low") : QStringLiteral("auto"); provider.maxOutputTokens = 4096;
-        const auto providerPath = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath("agent/providers.json");
+        const auto providerPath = vsr::configFile("agent/providers.json");
         QFile previous(providerPath); const bool existed = previous.exists(); QByteArray previousBytes; if (previous.open(QIODevice::ReadOnly)) previousBytes = previous.readAll(); previous.close(); const auto selected = QSettings().value("agent/providerId");
         const auto restore = qScopeGuard([&] { if (existed) { QFile file(providerPath); if (file.open(QIODevice::WriteOnly)) file.write(previousBytes); } else QFile::remove(providerPath); if (selected.isValid()) QSettings().setValue("agent/providerId", selected); else QSettings().remove("agent/providerId"); });
         QVERIFY2(AgentProviderStore::save(providerPath, {provider}, &error), qPrintable(error)); QSettings().setValue("agent/providerId", provider.id);
@@ -423,7 +424,7 @@ private slots:
         AgentModelCapabilities capabilities;QSignalSpy resolved(&capabilities,&AgentModelCapabilities::resolved);capabilities.resolve(provider.baseUrl,provider.apiKey,provider.model,true);QTRY_VERIFY_WITH_TIMEOUT(!resolved.isEmpty(),30000);
         const auto capability=resolved.last()[2].toJsonObject();QCOMPARE(capability.value("model").toString(),provider.model);QVERIFY2(capability.value("models").toArray().contains(provider.model),"The live model metadata request did not return the configured model.");QVERIFY(capability.value("status").toString()!="error");
         provider.modelCapability=capability;provider.reasoningEffort=capability.value("supportsOff").toBool()?QStringLiteral("off"):capability.value("levels").toArray().contains("low")?QStringLiteral("low"):QStringLiteral("auto");provider.maxOutputTokens=4096;providers={provider};
-        const auto providerPath=QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath("agent/providers.json");QFile previous(providerPath);const bool existed=previous.exists();QByteArray previousBytes;if(previous.open(QIODevice::ReadOnly))previousBytes=previous.readAll();previous.close();const auto selected=QSettings().value("agent/providerId");
+        const auto providerPath=vsr::configFile("agent/providers.json");QFile previous(providerPath);const bool existed=previous.exists();QByteArray previousBytes;if(previous.open(QIODevice::ReadOnly))previousBytes=previous.readAll();previous.close();const auto selected=QSettings().value("agent/providerId");
         const auto restore=qScopeGuard([&]{if(existed){QFile file(providerPath);if(file.open(QIODevice::WriteOnly))file.write(previousBytes);}else QFile::remove(providerPath);if(selected.isValid())QSettings().setValue("agent/providerId",selected);else QSettings().remove("agent/providerId");});
         QVERIFY2(AgentProviderStore::save(providerPath,providers,&error),qPrintable(error));QSettings().setValue("agent/providerId",provider.id);
         QTemporaryDir directory;const auto fileMarker="FILE_TOKEN_"+QUuid::createUuid().toString(QUuid::WithoutBraces),followupMarker="FOLLOWUP_TOKEN_"+QUuid::createUuid().toString(QUuid::WithoutBraces),taskName="interactive-"+QUuid::createUuid().toString(QUuid::WithoutBraces);
