@@ -1,4 +1,17 @@
-assets/mpv-shaders/** -text -whitespace
+# Exclude bundled shaders and model weights from GitHub language statistics.
+assets/mpv-shaders/** -text -whitespace linguist-vendored
+assets/mpv-shaders/**/*.glsl linguist-language=GLSL
+assets/mpv-shaders/**/*.hook linguist-language=GLSL
+assets/anime4k-*.glsl linguist-vendored
+third_party/shaders/** linguist-vendored
+assets/builtin-shaders/** -linguist-detectable
+tests/fixtures/*.vsrhlsl -linguist-detectable
+
+# C++ includes with ambiguous extensions.
+src/app/ProjectProtection.inc linguist-language=C++
+src/backend/FrameColorMetadata.h linguist-language=C++
+src/cap/WgcBridge.h linguist-language=C++
+
 patches/3fp-api18-vsrenderer-1.0.*.patch text eol=lf -whitespace
 patches/3fp-api20-vsrenderer-1.0.10.patch text eol=lf
 patches/3fp-api20-analysis-probe.patch text eol=lf -whitespace
