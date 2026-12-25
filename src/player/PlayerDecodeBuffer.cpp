@@ -1,3 +1,4 @@
+#include "runtime/FfmpegVersions.h"
 #include "player/PlayerWindow.h"
 #include "backend/ThreeFpPlayer.h"
 #include <QCoreApplication>
@@ -145,7 +146,7 @@ void PlayerWindow::updateDecodeBuffer(){
     });
     connect(probe,&QProcess::errorOccurred,this,[this,probe](QProcess::ProcessError error){if(error==QProcess::FailedToStart){if(bitrateProbe_==probe)bitrateProbe_=nullptr;probe->deleteLater();}});
     QTimer::singleShot(20000,probe,[probe]{if(probe->state()!=QProcess::NotRunning){probe->setProperty("rejected",true);probe->kill();}});
-    const auto bundled=QDir(QCoreApplication::applicationDirPath()).filePath("ffprobe.exe");
+    const auto bundled=ffTool("metadata", "ffprobe");
     QStringList args{"-v","error","-select_streams",QString::number(stream),"-read_intervals",QString::number(at/1e7+origin,'f',3)+"%+30","-show_packets","-show_entries","packet=pts_time,size","-of","compact=p=0",path};
     probe->start(QFileInfo::exists(bundled)?bundled:QString("ffprobe.exe"),args);
 }

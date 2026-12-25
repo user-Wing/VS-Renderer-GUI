@@ -1,6 +1,6 @@
 # VS Renderer / VS Player / VS Cap
 
-![源码版本 1.2.5](https://img.shields.io/badge/source-1.2.5-blue) ![Windows x64](https://img.shields.io/badge/platform-Windows_x64-blue) ![MIT](https://img.shields.io/badge/license-MIT-green)
+![源码版本 1.2.6](https://img.shields.io/badge/source-1.2.6-blue) ![Windows x64](https://img.shields.io/badge/platform-Windows_x64-blue) ![MIT](https://img.shields.io/badge/license-MIT-green)
 
 Windows 上的视频处理与播放工具，基于 C++20 / Qt Widgets：用 **VS Renderer** 编排 VapourSynth 滤镜、比较画面并导出，用 **VS Player** 播放视频、音频和图片（含 LibRaw 相机 RAW），用 **VSCap** 截图与标注。
 
@@ -12,8 +12,8 @@ QQ交流群：1054097956
 
 | 程序 | 使用场景 |
 | --- | --- |
-| VS Renderer | 可视化组织VapourSynth滤镜和分段时间组，保存 VPY 预设；源/输出预览、多路同步缩放与取色、按类型搜索滤镜、自定义 GLSL/HLSL 预览、批量编码导出及 BD Remux |
-| VS Player | 播放本地媒体、网络链接与图片；音轨/双字幕、章节、逐帧与续播、截图、A–B 循环；循环段可送入 Renderer 时间组，可安装[资源管理器缩略图](docs/player.md#资源管理器缩略图)；Full 版本可选 VS 增强和补帧 |
+| VS Renderer | 按功能搜索并串联 [VapourSynth 工具](docs/vs-plugins.md)，可直接选常用值、手输参数或切换同名算法的实现，通过[ffmpeg版本管理](docs/renderer.md#ffmpeg-版本管理)分别指定播放、比对和导出版本。支持 [TV／PC 范围转换、去色带和色带评分](docs/renderer.md#色彩范围与去色带)。在画面上框选裁切、局部滤镜与着色器，通过 CodecScope 检查全片任意位置，可比较多路像素差异并按时间组导出。支持 VPY 预设、批量导出和 BD Remux |
+| VS Player | 可[导入本地 FFmpeg](docs/player.md#ffmpeg-版本管理)，完整版与 Renderer 共用版本列表。播放本地媒体、网络链接与图片；音轨/双字幕、章节、逐帧与续播、截图、A–B 循环；循环段可送入 Renderer 时间组，可安装[资源管理器缩略图](docs/player.md#资源管理器缩略图)；Full 版本可选 VS 增强和补帧 |
 | VSCap | 偶数尺寸框选与2像素步长调整、绘图和可编辑文字；剪贴板复制、多贴图、JXL/AVIF/PNG 保存 |
 
 VS Renderer不需要你写任何代码即可配置强大的VS滤镜用于预处理视频。配置好的VPY脚本可以直接导入VS Player播放，要求Full版本。

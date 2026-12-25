@@ -28,6 +28,7 @@
 #include <cmath>
 #include <QTimer>
 #include <QTableWidget>
+#include <QToolTip>
 #include <QHeaderView>
 #include <QResizeEvent>
 
@@ -72,6 +73,29 @@ void ParameterEditor::setNode(const FilterDefinition *definition, const FilterNo
     description->setTextFormat(Qt::PlainText);
     form_->addWidget(description, 0, 0, 1, 2);
     int row = 1;
+    if (!definition->modes.isEmpty()) {
+        auto *modes = new QComboBox(this);
+        modes->setObjectName("filterImplementation");
+        modes->setFixedWidth(120);
+        for (const auto &id : definition->modes) {
+            const auto *mode = FilterCatalog::find(id);
+            const auto label = id.startsWith("vs.") ? id.mid(3) : mode->name;
+            modes->addItem(label, id);
+            modes->setItemData(modes->count() - 1, mode->description, Qt::ToolTipRole);
+        }
+        modes->view()->setMinimumWidth(270);
+        modes->setCurrentIndex(modes->findData(node->definitionId));
+        modes->setToolTip("切换时保留同类型的已编辑参数，其余恢复默认。");
+        if (!activeFilterRegions(node->parameters).isEmpty()) {
+            modes->setEnabled(false);
+            modes->setToolTip("请先移除选区再切换实现。");
+        }
+        form_->addWidget(new QLabel("实现模式", this), row, 0);
+        form_->addWidget(modes, row++, 1, Qt::AlignRight);
+        connect(modes, &QComboBox::activated, this, [this, modes, instance = node->instanceId](int index) {
+            emit modeChanged(instance, modes->itemData(index).toString());
+        });
+    }
 
     QComboBox *shaderMode = nullptr;
     QComboBox *shaderCategory = nullptr;
@@ -80,12 +104,16 @@ void ParameterEditor::setNode(const FilterDefinition *definition, const FilterNo
     QLineEdit *shaderPath = nullptr;
     const bool shader = FilterCatalog::isShader(definition->id);
     dimensionAxis_=node->parameters.value("dimension_axis","width").toString();
+    QCheckBox *advanced = nullptr;
+    int shown = 0;
     for (const auto &parameter : definition->parameters) {
         QWidget *editor = nullptr;
         const QVariant value = node->parameters.value(parameter.id, parameter.defaultValue);
         const QString id = parameter.id;
         if(shader && id=="dimension_axis")continue;
-        switch (parameter.type) {
+        const bool numericPreset = !parameter.samples.isEmpty() &&
+            (parameter.type == ParameterType::Integer || parameter.type == ParameterType::Real);
+        switch (numericPreset ? ParameterType::Numbers : parameter.type) {
         case ParameterType::Integer: {
             auto *spin = new QSpinBox(this);
             spin->setRange(static_cast<int>(parameter.minimum), static_cast<int>(parameter.maximum));
@@ -141,6 +169,56 @@ void ParameterEditor::setNode(const FilterDefinition *definition, const FilterNo
             editor = combo;
             break;
         }
+        case ParameterType::Text:
+        case ParameterType::Numbers: {
+            auto *combo = new QComboBox(this);
+            combo->setEditable(true);
+            combo->setInsertPolicy(QComboBox::NoInsert);
+            combo->setCompleter(nullptr);
+            combo->setFixedWidth(120);
+            const auto initial = parameter.defaultValue.toString();
+            const bool array = parameter.choices.value(0).endsWith("[]");
+            auto *field = combo->lineEdit();
+            field->setPlaceholderText("插件默认");
+            const auto hint = numericPreset ? QString("%1 ～ %2").arg(parameter.minimum).arg(parameter.maximum) : parameter.choices.value(0);
+            combo->setToolTip(id + " · " + hint +
+                (array ? "，多个值用英文逗号分隔" : "") + "。选取常用值或直接输入，清空恢复默认。");
+            combo->addItem(initial.isEmpty() ? "插件默认" : "默认 · " + initial, initial);
+            for (const auto &sample : parameter.samples) {
+                const auto parts = sample.split('|');
+                combo->addItem(parts.size() > 1 ? parts.first() + " · " + parts.last() : parts.first(), parts.first());
+            }
+            combo->view()->setMinimumWidth(230);
+            combo->setCurrentIndex(-1);
+            field->setText(value.toString());
+            field->setProperty("lastValue", value);
+            const auto commit = [this, field, id, parameter, initial, numericPreset](QString text) {
+                text = text.trimmed();
+                if (text.isEmpty()) text = initial;
+                const auto last = field->property("lastValue").toString();
+                bool ok = true;
+                if (numericPreset) {
+                    const double v = text.toDouble(&ok);
+                    ok = ok && std::isfinite(v) && v >= parameter.minimum && v <= parameter.maximum &&
+                         (parameter.type != ParameterType::Integer || std::trunc(v) == v);
+                }
+                if (!ok || (parameter.type == ParameterType::Numbers && !parameter.acceptsNumbers(text))) {
+                    field->setText(last);
+                    QToolTip::showText(field->mapToGlobal(QPoint()), "请输入有效数值，已恢复原值", field);
+                    return;
+                }
+                field->setText(text);
+                if (text == last) return;
+                field->setProperty("lastValue", text);
+                emit parameterChanged(id, text);
+            };
+            connect(combo, &QComboBox::activated, this, [combo, commit](int index) {
+                commit(combo->itemData(index).toString());
+            });
+            connect(field, &QLineEdit::editingFinished, this, [field, commit] { commit(field->text()); });
+            editor = combo;
+            break;
+        }
         case ParameterType::File: {
             auto *container = new QWidget(this);
             auto *layout = new QHBoxLayout(container);
@@ -173,13 +251,13 @@ void ParameterEditor::setNode(const FilterDefinition *definition, const FilterNo
                     [commit, path, cube] {
                         if (!cube || path->text() != path->property("appliedCube").toString()) commit(path->text());
                     });
-            connect(browse, &QPushButton::clicked, this, [this, path, cube, commit] {
+            connect(browse, &QPushButton::clicked, this, [this, path, cube, commit, shader] {
                 const auto library = cubeLibrary();
                 const auto start = cube ? (library.exists() ? library.absolutePath() : QCoreApplication::applicationDirPath()) : path->text();
                 const QString selected = QFileDialog::getOpenFileName(
-                    this, cube ? QStringLiteral("选择 Cube LUT") : QStringLiteral("选择 GLSL/HLSL 着色器"), start,
+                    this, cube ? QStringLiteral("选择 Cube LUT") : shader ? QStringLiteral("选择 GLSL/HLSL 着色器") : QStringLiteral("选择文件"), start,
                     cube ? QStringLiteral("Cube LUT (*.cube)") :
-                        QStringLiteral("Shaders (*.glsl *.hook *.hlsl);;所有文件 (*.*)"));
+                        shader ? QStringLiteral("Shaders (*.glsl *.hook *.hlsl);;所有文件 (*.*)") : QStringLiteral("所有文件 (*.*)"));
                 if (!selected.isEmpty()) commit(selected);
             });
             layout->addWidget(path, 1);
@@ -194,6 +272,18 @@ void ParameterEditor::setNode(const FilterDefinition *definition, const FilterNo
         label->setMinimumWidth(0);
         auto labelPolicy=QSizePolicy(parameter.label.contains("Vulkan",Qt::CaseInsensitive)?QSizePolicy::Minimum:QSizePolicy::Ignored,QSizePolicy::Preferred);labelPolicy.setHeightForWidth(label->wordWrap());label->setSizePolicy(labelPolicy);
         editor->setObjectName(QStringLiteral("parameter_") + id);
+        if ((definition->id.startsWith("vs.") || definition->firstExtra >= 0) && ++shown > 7 && definition->parameters.size() > 9) {
+            if (!advanced) {
+                advanced = new QCheckBox(QString("更多参数（%1）").arg(definition->parameters.size()-7), this);
+                form_->addWidget(advanced, row++, 0, 1, 2);
+            }
+            connect(advanced, &QCheckBox::toggled, label, &QWidget::setVisible);
+            connect(advanced, &QCheckBox::toggled, editor, &QWidget::setVisible);
+            if (value != parameter.defaultValue) advanced->setChecked(true);
+            label->setVisible(advanced->isChecked());
+            editor->setVisible(advanced->isChecked());
+        }
+        if (definition->id.startsWith("vs.")) label->setToolTip(id);
         if (parameter.type == ParameterType::File) {
             form_->addWidget(label, row++, 0, 1, 2);
             editor->setMinimumWidth(0);
@@ -204,6 +294,17 @@ void ParameterEditor::setNode(const FilterDefinition *definition, const FilterNo
             form_->addWidget(label, row, 0, Qt::AlignVCenter);
             form_->addWidget(editor, row++, 1, Qt::AlignRight | Qt::AlignVCenter);
         }
+    }
+    if (definition->id == "color_range") {
+        auto *mapping = findChild<QComboBox *>("parameter_mapping");
+        const auto refresh = [this](const QString &mode) {
+            for (const auto &key : {QStringLiteral("input"), QStringLiteral("dither")}) {
+                findChild<QComboBox *>("parameter_" + key)->setEnabled(mode == "线性映射");
+                findChild<QLabel *>("parameterLabel_" + key)->setEnabled(mode == "线性映射");
+            }
+        };
+        refresh(mapping->currentText());
+        connect(mapping, &QComboBox::currentTextChanged, this, refresh);
     }
     if (definition->id == "cube_lut") {
         auto *manual = findChild<QCheckBox *>("parameter_manual_space");

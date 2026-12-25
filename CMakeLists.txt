@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(VSRenderer VERSION 1.2.5 LANGUAGES C CXX)
+project(VSRenderer VERSION 1.2.6 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -172,6 +172,7 @@ qt_add_executable(VSRenderer WIN32
     src/player/PlayerResources.cpp
     src/player/PlayerLanguage.cpp
     src/app/MainWindow.cpp
+    src/ui/FfmpegVersionsPage.cpp
     src/app/RendererPage.ui
     src/app/MainWindow.h
     src/app/Style.cpp
@@ -272,6 +273,7 @@ qt_add_executable(VSPlayer WIN32
     src/player/PlayerWindow.h
     src/player/PlayerAudioMetadata.cpp src/player/PlayerAudioMetadata.h
     src/player/PlayerDiscMenu.cpp src/player/PlayerDiscMenu.h
+    src/ui/FfmpegVersionsPage.cpp
     src/player/PlayerSettings.cpp src/player/PlayerColor.cpp src/player/PlayerMenus.cpp src/player/PlayerPlaylist.cpp src/player/PlayerAudio.cpp src/player/PlayerMediaMatching.cpp
     src/player/PlayerNetworkInput.cpp src/player/PlayerNetworkInput.h
     src/player/PlayerProfiles.cpp src/player/PlayerCache.cpp src/player/PlayerLanguage.cpp src/player/PlayerAssociations.cpp src/player/PlayerLoop.cpp src/player/PlayerThumbnails.cpp

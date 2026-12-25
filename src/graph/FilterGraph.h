@@ -22,6 +22,7 @@ public:
     bool remove(int index);
     bool move(int from, int to);
     bool setEnabled(int index, bool enabled);
+    bool setMode(int index, const QString &id);
     bool setParameter(int index, const QString &parameterId, const QVariant &value);
     FilterNode *at(int index);
     const FilterNode *at(int index) const;

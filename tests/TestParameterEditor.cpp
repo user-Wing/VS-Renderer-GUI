@@ -13,6 +13,7 @@
 #include "app/Style.h"
 #include <QCheckBox>
 #include <QComboBox>
+#include <QLineEdit>
 #include <QLabel>
 #include <QPushButton>
 #include <QSignalSpy>
@@ -25,6 +26,67 @@ using namespace vsr;
 class TestParameterEditor final : public QObject {
     Q_OBJECT
 private slots:
+    void editablePluginSamples()
+    {
+        if (!FilterCatalog::find("vs.cas.CAS")) QSKIP("Requires staged extension catalog");
+        FilterGraph graph;
+        const auto row = graph.add("cas");
+        ParameterEditor editor;
+        editor.resize(268,600);
+        editor.setNode(FilterCatalog::find("cas"), graph.at(row));
+        connect(&editor, &ParameterEditor::parameterChanged, this, [&](const QString &key, const QVariant &value) {
+            QVERIFY(graph.setParameter(row, key, value));
+        });
+        editor.show();
+        auto *planes = editor.findChild<QComboBox *>("parameter_planes");
+        auto *sharpness = editor.findChild<QComboBox *>("parameter_sharpness");
+        QVERIFY(planes && planes->isEditable() && sharpness && sharpness->isEditable());
+        QVERIFY(!planes->lineEdit()->isClearButtonEnabled());
+        QVERIFY(!sharpness->lineEdit()->isClearButtonEnabled());
+        QVERIFY(planes->findData("1,2") > 0);
+        planes->setCurrentIndex(planes->findData("1,2"));
+        emit planes->activated(planes->currentIndex());
+        QCOMPARE(graph.at(row)->parameters.value("planes").toString(), "1,2");
+        QCOMPARE(planes->currentText(), "1,2");
+        planes->setEditText("0,");
+        emit planes->lineEdit()->editingFinished();
+        QCOMPARE(planes->currentText(), "1,2");
+        planes->setEditText("");
+        emit planes->lineEdit()->editingFinished();
+        QCOMPARE(graph.at(row)->parameters.value("planes").toString(), "");
+        sharpness->setEditText("0.637");
+        emit sharpness->lineEdit()->editingFinished();
+        QCOMPARE(graph.at(row)->parameters.value("sharpness").toDouble(), 0.637);
+        sharpness->setEditText("2");
+        emit sharpness->lineEdit()->editingFinished();
+        QCOMPARE(sharpness->currentText(), "0.637");
+        const auto other = graph.add("bilateral");
+        editor.setNode(FilterCatalog::find("bilateral"), graph.at(other));
+        auto *modes = editor.findChild<QComboBox *>("filterImplementation");
+        QVERIFY(modes && modes->findData("vs.vszipcu.Bilateral") > 0);
+        QSignalSpy changed(&editor, &ParameterEditor::modeChanged);
+        emit modes->activated(modes->findData("vs.vszipcu.Bilateral"));
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(changed.first().at(1).toString(), "vs.vszipcu.Bilateral");
+    }
+
+    void colorRangeMappingControls()
+    {
+        FilterGraph graph;
+        const int row = graph.add("color_range");
+        ParameterEditor editor;
+        editor.setNode(FilterCatalog::find("color_range"), graph.at(row));
+        auto *mapping = editor.findChild<QComboBox *>("parameter_mapping");
+        QVERIFY(mapping);
+        for (const auto &mode : {"硬限幅", "仅改标记", "线性映射"}) {
+            mapping->setCurrentText(mode);
+            for (const auto &key : {"input", "dither", "output"}) {
+                auto *box = editor.findChild<QComboBox *>(QString("parameter_") + key);
+                QVERIFY(box);
+                QCOMPARE(box->isEnabled(), QString(key) == "output" || QString(mode) == "线性映射");
+            }
+        }
+    }
     void editsRegionsWithPairedCoordinatesAndSharedEnable()
     {
         FilterGraph graph;

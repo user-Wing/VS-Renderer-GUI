@@ -356,7 +356,7 @@ ExportPipeline::ExportPipeline(QObject *parent)
 ExportPlan ExportPipeline::buildPlan(const QString &command, const QString &sourcePath,
                                      const QString &outputPath, const QString &scriptPath,
                                      const QString &applicationDirectory, const QString &customFfmpeg,
-                                     const QJsonArray &streams)
+                                     const QJsonArray &streams, const QString &script)
 {
     ExportPlan plan;
     if (isVideoEnhancer(command)) {
@@ -454,8 +454,12 @@ ExportPlan ExportPipeline::buildPlan(const QString &command, const QString &sour
         return plan;
     }
 
+    const auto full = script.lastIndexOf("_Range=vs.RANGE_FULL");
+    const auto limited = script.lastIndexOf("_Range=vs.RANGE_LIMITED");
+    const bool tagged = full >= 0 || limited >= 0;
+    const bool preserveProperties = tagged || script.contains("core.resize.Bob(") || script.contains("_SARNum=");
     tokens.insert(sourceIndex + 1, QStringLiteral("-f"));
-    tokens.insert(sourceIndex + 2, QStringLiteral("yuv4mpegpipe"));
+    tokens.insert(sourceIndex + 2, preserveProperties ? QStringLiteral("matroska") : QStringLiteral("yuv4mpegpipe"));
     tokens.insert(sourceIndex + 3, QStringLiteral("-i"));
     tokens.insert(sourceIndex + 4, QStringLiteral("-"));
     outputIndex += 4;
@@ -473,11 +477,20 @@ ExportPlan ExportPipeline::buildPlan(const QString &command, const QString &sour
     tokens.insert(destination, QStringLiteral("-shortest"));
     tokens.insert(destination + 1, QStringLiteral("-f"));
     tokens.insert(destination + 2, QStringLiteral("matroska"));
+    // FFV1 may otherwise discard the range carried by the Matroska input.
+    if (tagged && tokens.filter(QRegularExpression("^-color_range(:|$)")).isEmpty()) {
+        tokens.insert(destination + 3, "-color_range:v");
+        tokens.insert(destination + 4, full > limited ? "pc" : "tv");
+    }
     plan.ffmpegArguments = tokens;
     plan.vspipeArguments = {
         QStringLiteral("--requests"), QString::number(qMax(4, QThread::idealThreadCount())),
-        QStringLiteral("--container"), QStringLiteral("y4m"),
+        QStringLiteral("--container"), preserveProperties ? QStringLiteral("mkv") : QStringLiteral("y4m"),
         QDir::toNativeSeparators(scriptPath), QStringLiteral("-")};
+    if (preserveProperties) {
+        plan.vspipeArguments.prepend("0");
+        plan.vspipeArguments.prepend("--outputindex");
+    }
     return plan;
 }
 

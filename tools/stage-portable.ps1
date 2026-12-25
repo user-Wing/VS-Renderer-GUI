@@ -22,6 +22,8 @@ if ($initialStage) {
 foreach ($exe in @("VSRenderer.exe", "vs-player.exe", "killvsp.exe", "FFF.Native.dll")) {
     Copy-Item -LiteralPath (Join-Path $buildRoot $exe) -Destination $output -Force
 }
+$core=Join-Path $buildRoot 'D3D12Core.dll'
+if (Test-Path -LiteralPath $core) { Copy-Item -LiteralPath $core -Destination $output -Force }
 Copy-Item -LiteralPath (Join-Path $buildRoot 'vsr-source.dll') -Destination $output -Force
 Copy-Item -LiteralPath (Join-Path $buildRoot 'Qt6Concurrent.dll') -Destination $output -Force
 $communityMarkdown = Join-Path $buildRoot 'community-markdown'

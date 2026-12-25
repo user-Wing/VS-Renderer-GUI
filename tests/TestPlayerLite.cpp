@@ -736,6 +736,27 @@ private slots:
         settings.setValue("player/animeStage",1);settings.sync();PlayerWindow reopened;reopened.show();QVERIFY(reopened.openFile(file));
         QTRY_VERIFY_WITH_TIMEOUT(reopened.outputSnapshot().presentedVideoFrames>2,15000);QCOMPARE(reopened.scalingAlgorithm(),9);
     }
+    void ffmpegSettings() {
+        PlayerWindow player;
+        bool checked = false;
+        QTimer::singleShot(100, &player, [&] {
+            auto *dialog = player.findChild<QDialog *>("playerSettings");
+            QVERIFY(dialog);
+            const auto close = qScopeGuard([dialog]{dialog->reject();});
+            auto *categories = dialog->findChild<QListWidget *>();
+            QVERIFY(categories && categories->findItems("组件下载", Qt::MatchExactly).isEmpty());
+            categories->setCurrentRow(9);
+            QCOMPARE(categories->currentItem()->text(), "FFmpeg 版本管理");
+            auto *versions = dialog->findChild<QTreeWidget *>("ffmpegVersions");
+            QVERIFY(versions && versions->isVisible() && versions->dragEnabled());
+            QVERIFY(dialog->findChild<QComboBox *>("ffmpegRole_player"));
+            QVERIFY(!dialog->findChild<QComboBox *>("ffmpegRole_export"));
+            dialog->grab().save(QCoreApplication::applicationDirPath()+"/lite-ffmpeg-versions.png");
+            checked = true;
+        });
+        player.showSettings();
+        QVERIFY(checked);
+    }
     void settingsRejectFullBackends(){
         QSettings settings(config(),QSettings::IniFormat);settings.setValue("player/renderer","madVR");settings.setValue("decode/video","LAV");settings.setValue("decode/audio","LAV");settings.setValue("color/engine",1);settings.sync();
         PlayerWindow player;player.show();QCOMPARE(player.settings_->value("decode/video").toString(),QString("3FP"));QCOMPARE(player.settings_->value("decode/audio").toString(),QString("3FP"));QCOMPARE(player.settings_->value("color/engine").toInt(),0);

@@ -25,7 +25,7 @@ public:
     static ExportPlan buildPlan(const QString &command, const QString &sourcePath,
                                 const QString &outputPath, const QString &scriptPath,
                                 const QString &applicationDirectory, const QString &customFfmpeg = {},
-                                const QJsonArray &sourceStreams = {});
+                                const QJsonArray &sourceStreams = {}, const QString &script = {});
     static QString ffmpegForCommand(const QString &command, const QString &applicationDirectory, const QString &customFfmpeg);
     static QStringList commandAdvice(const QString &command, const QJsonArray &sourceStreams, bool image,
                                      QString *hardwareEncoder = nullptr);

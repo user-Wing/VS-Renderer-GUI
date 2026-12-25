@@ -2,6 +2,7 @@
 #include "ui/CommunityPage.h"
 #include "ui/ExportWindow.h"
 #include <QTreeWidget>
+#include "ui/FfmpegVersionsPage.h"
 #include <QStyledItemDelegate>
 #include <QTreeWidgetItemIterator>
 #include <QPlainTextEdit>
@@ -1087,9 +1088,9 @@ private slots:
         QVERIFY(categories);
         const auto setBackground = [page, path](const QString &color) {
             QSettings theme(path, QSettings::IniFormat);
-            theme.setValue("fixture/color", color);
+            theme.setValue("VSR-Settings/color", color);
             theme.sync();
-            applyPageTheme(page, path, "fixture");
+            applyPageTheme(page, path, "VSR-Settings");
             QCoreApplication::processEvents();
         };
         const auto sample = [](QWidget *editor, QWidget *viewport) {
@@ -1097,6 +1098,29 @@ private slots:
             const auto image = viewport->grab().toImage();
             return image.pixelColor(QPointF(p * image.devicePixelRatio()).toPoint());
         };
+        categories->setCurrentRow(4);
+        QCoreApplication::processEvents();
+        auto *role = page->findChild<QComboBox *>("ffmpegRole_player");
+        auto *exe = page->findChild<QLineEdit *>("rendererFfmpegExecutable");
+        auto *versions = page->findChild<QTreeWidget *>("ffmpegVersions");
+        QVERIFY(role && exe && versions && role->isVisible());
+        QCOMPARE(versions->font().family(), QString("Microsoft YaHei UI"));
+        const auto image = qEnvironmentVariable("VSR_THEME_TEST_IMAGE");
+        const auto output = qEnvironmentVariable("VSR_THEME_ARTIFACTS");
+        if (!image.isEmpty() && !output.isEmpty()) {
+            QSettings skin(files.filePath("settings.ini"), QSettings::IniFormat);
+            skin.setValue("VSR-Settings/image", image);
+            skin.setValue("VSR-Settings/transparency", 15);
+            skin.sync();
+            applyPageTheme(page, skin.fileName(), "VSR-Settings");
+            QTest::qWait(200);
+            QVERIFY(page->grab().save(QDir(output).filePath("VSR-FFmpeg.png")));
+        }
+        for (const auto &color : {QString("#993300"), QString("#006699")}) {
+            setBackground(color);
+            QCOMPARE(sample(role, page), QColor(color));
+            QCOMPARE(sample(exe, page), QColor(color));
+        }
         setBackground("#993300");
         categories->setCurrentItem(categories->findItems(QStringLiteral("快捷键"), Qt::MatchExactly).value(0));
         auto *table = page->findChild<QTableWidget *>("rendererShortcuts");
@@ -1589,7 +1613,7 @@ private slots:
         QFont font("Segoe UI Variable");font.setPixelSize(13);qApp->setFont(font);qApp->setStyleSheet(applicationStyleSheet());
         MainWindow window;QVERIFY(window.width()>=1440);window.show();QVERIFY(QTest::qWaitForWindowExposed(&window));
         auto *view=window.findChild<CompareView *>();auto *transport=window.findChild<QWidget *>("rendererTransport");
-        auto *frames=window.findChild<QWidget *>("rendererFrameControls");auto *mode=window.findChild<QComboBox *>("rendererCompareMode");
+        auto *frames=window.findChild<QWidget *>("rendererNextFrame");auto *mode=window.findChild<QComboBox *>("rendererCompareMode");
         auto *position=window.findChild<QLabel *>("rendererPosition");auto *timeline=window.findChild<QSlider *>("rendererTimeline");
         auto *source=window.findChild<QLineEdit *>("rendererSourcePath");auto *browse=window.findChild<QPushButton *>("rendererBrowse");
         auto *catalog=window.findChild<QListWidget *>("rendererCatalog");auto *sidebar=window.findChild<QWidget *>("processingSidebar");
@@ -1620,7 +1644,7 @@ private slots:
         for(auto *action:window.findChildren<QAction *>())QVERIFY(action->text()!=QStringLiteral("实验设置"));
         for(auto *button:window.findChildren<QPushButton *>())QVERIFY(button->text()!=QStringLiteral("查看生成的 VPY"));
         window.grab().save(QCoreApplication::applicationDirPath()+"/renderer-ui-layout.png");
-        QCOMPARE(scroll->viewport()->grab().toImage().pixelColor(10,scroll->viewport()->height()-10),QColor(Qt::white));
+        QCOMPARE(scroll->viewport()->grab().toImage().pixelColor(10,scroll->viewport()->height()-10),QColor(Qt::transparent));
         ParameterEditor editor;editor.resize(scroll->viewport()->width(),600);editor.show();
         for(const auto &definition:FilterCatalog::all()) {
             FilterGraph graph;graph.add(definition.id);editor.setNode(&definition,&graph.nodes().first());QCoreApplication::processEvents();
@@ -1639,9 +1663,9 @@ private slots:
             }
             if(definition.id=="mvtools" || definition.id=="rife")editor.grab().save(QCoreApplication::applicationDirPath()+"/renderer-parameters-"+definition.id+".png");
             const auto image=editor.grab().toImage();
-            QCOMPARE(image.pixelColor(4,editor.height()-4),QColor(Qt::white));
+            QCOMPARE(image.pixelColor(4,editor.height()-4),QColor(Qt::transparent));
             auto *description=editor.findChildren<QLabel *>().first();
-            QCOMPARE(image.pixelColor(description->geometry().right(),description->geometry().top()),QColor(Qt::white));
+            QCOMPARE(image.pixelColor(description->geometry().right(),description->geometry().top()),QColor(Qt::transparent));
         }
     }
     void exportTabsShowSelection()
@@ -1702,6 +1726,67 @@ private slots:
         QVERIFY2(warm.red() > cool.red() + 12 && cool.blue() > warm.blue() + 12,
             qPrintable(warm.name() + " / " + cool.name()));
     }
+    void sharedFfmpegVersions()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto old = qgetenv("VSR_SINGLE_PLAYER_PATH");
+        const auto restore = qScopeGuard([&] {
+            if (old.isNull()) qunsetenv("VSR_SINGLE_PLAYER_PATH");
+            else qputenv("VSR_SINGLE_PLAYER_PATH", old);
+        });
+        qputenv("VSR_SINGLE_PLAYER_PATH", temp.filePath("player.exe").toUtf8());
+        QSettings config(temp.filePath("config/ffmpeg.ini"), QSettings::IniFormat);
+        const auto a = temp.filePath("A/bin"), b = temp.filePath("B");
+        for (const auto &dir : {a,b}) {
+            QVERIFY(QDir().mkpath(dir));
+            QFile stub(dir+"/ffmpeg.exe");
+            QVERIFY(stub.open(QIODevice::WriteOnly));
+        }
+        FfmpegVersionsPage renderer(nullptr), player(nullptr, true);
+        renderer.show();
+        player.show();
+        auto drop = [&](QWidget &page, const QString &dir) {
+            QMimeData mime;
+            mime.setUrls({QUrl::fromLocalFile(dir)});
+            QDragEnterEvent enter(QPoint(),Qt::CopyAction,&mime,Qt::LeftButton,Qt::NoModifier);
+            QApplication::sendEvent(&page,&enter);
+            QDropEvent event(QPointF(),Qt::CopyAction,&mime,Qt::LeftButton,Qt::NoModifier);
+            QApplication::sendEvent(&page,&event);
+            QVERIFY(event.isAccepted());
+        };
+        drop(renderer, temp.filePath("A"));
+        drop(player, b+"/ffmpeg.exe");
+        auto *exportBox = renderer.findChild<QComboBox *>("ffmpegRole_export");
+        auto *extractBox = player.findChild<QComboBox *>("ffmpegRole_extract");
+        QVERIFY(exportBox && extractBox);
+        exportBox->setCurrentIndex(exportBox->findData(a));
+        extractBox->setCurrentIndex(extractBox->findData(b));
+        QVERIFY(renderer.save());
+        QVERIFY(player.save());
+        config.sync();
+        QCOMPARE(config.value("export").toString(),a);
+        QCOMPARE(config.value("extract").toString(),b);
+        QCOMPARE(config.value("directories").toStringList().size(),2);
+        renderer.hide();
+        renderer.show();
+        QCOMPARE(renderer.findChild<QComboBox *>("ffmpegRole_extract")->currentData().toString(), b);
+        auto *versions = renderer.findChild<QTreeWidget *>("ffmpegVersions");
+        QVERIFY(versions->header()->sectionsMovable());
+        bool checked = false;
+        QTimer::singleShot(250, &renderer, [&] {
+            auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            if (!menu) { if (auto *popup = QApplication::activePopupWidget()) popup->close(); return; }
+            checked = menu->property("menuReveal").isValid();
+            for (auto *action : menu->actions())
+                if (action->text() == "编码导出" && action->isEnabled()) action->trigger();
+            menu->close();
+        });
+        emit versions->customContextMenuRequested(versions->visualItemRect(versions->topLevelItem(0)).center());
+        QVERIFY(checked);
+        QCOMPARE(exportBox->currentData().toString(), b);
+    }
+
     void rendererSettingsPageAndVpyWarning()
     {
         const auto oldOrganization=QCoreApplication::organizationName(),oldApplication=QCoreApplication::applicationName();
@@ -1715,7 +1800,9 @@ private slots:
         button->click();QCOMPARE(pages->currentWidget(),page);QVERIFY(button->isChecked());QVERIFY(!QApplication::activeModalWidget());
         auto *categories=page->findChild<QListWidget*>("rendererSettingsCategories");
         QVERIFY(categories);
-        QCOMPARE(categories->count(),9);
+        QCOMPARE(categories->item(2)->text(), QString("论坛设置"));
+        QCOMPARE(categories->item(3)->text(), QString("版本和组件"));
+        QCOMPARE(categories->item(4)->text(), QString("ffmpeg版本管理"));
         QVERIFY(page->findChild<QComboBox*>("rendererLanguage")->isVisible());
         categories->setCurrentRow(1);
         auto *themeEditor=page->findChild<QWidget*>("pageThemeEditor");
@@ -1724,9 +1811,18 @@ private slots:
         auto *theme=window.findChild<QComboBox*>("rendererTheme");QVERIFY(theme);const auto previousStyle=qApp->styleSheet();const auto previousDark=settings.value("appearance/dark");
         const auto restoreTheme=qScopeGuard([&]{qApp->setStyleSheet(previousStyle);if(previousDark.isValid())settings.setValue("appearance/dark",previousDark);else settings.remove("appearance/dark");});
         theme->setCurrentIndex(1);QVERIFY(qApp->styleSheet().contains("#202124"));page->grab().save(QCoreApplication::applicationDirPath()+"/renderer-settings-dark.png");theme->setCurrentIndex(0);
-        categories->setCurrentRow(2);
-        QVERIFY(page->findChild<QLineEdit*>("rendererFfmpegExecutable")->isVisible());
         categories->setCurrentRow(3);
+        QVERIFY(page->findChild<QTreeWidget *>("componentVersions")->isVisible());
+        categories->setCurrentRow(4);
+        QVERIFY(page->findChild<QLineEdit*>("rendererFfmpegExecutable")->isVisible());
+        QVERIFY(page->findChild<QTreeWidget*>("ffmpegVersions"));
+        page->grab().save(QCoreApplication::applicationDirPath()+"/renderer-ffmpeg-versions.png");
+        for (auto role : {"export","player","compare","bitstream","metadata","images","extract","thumbnails"}) {
+            auto *selector = page->findChild<QComboBox*>(QString("ffmpegRole_") + role);
+            QVERIFY(selector);
+            QVERIFY(selector->count() >= 1);
+        }
+        categories->setCurrentRow(2);
         QVERIFY(page->findChild<QCheckBox*>("rendererForumRememberLogin")->isVisible());
         QVERIFY(page->findChild<QLineEdit*>("rendererCommunitySource")->isVisible());
         categories->setCurrentRow(0);
@@ -2014,7 +2110,7 @@ private slots:
         VapourSynthFrameServer server;
         QTRY_VERIFY_WITH_TIMEOUT(!server.initializing(),15000); QVERIFY(server.available());
         QSignalSpy loaded(&server,&VapourSynthFrameServer::scriptLoaded), errors(&server,&VapourSynthFrameServer::errorOccurred), frames(&server,&VapourSynthFrameServer::frameReady);
-        for(const auto &id:{"temporal_median","flux_t","flux_st","smart_median","iq_mean","degrain_median","cnr4","ccd","dct_filter","temporal_soften","vertical_cleaner","clahe","descale","rife"}) {
+        for(const auto &id:{"color_range","neo_f3kdb","xclean_deband","placebo_deband","nrdb","jet_deband","deband_mask","cambi","bob","temporal_median","flux_t","flux_st","smart_median","iq_mean","degrain_median","cnr4","ccd","dct_filter","temporal_soften","vertical_cleaner","clahe","descale","rife"}) {
             FilterGraph graph; const int row=graph.add(id); QVERIFY(row>=0);
             if(QString(id)=="descale") {graph.setParameter(row,"width",64);graph.setParameter(row,"height",36);}
             const auto script=VpyScriptBuilder::build(input,SourceFilter::Ffms2,graph);

@@ -62,6 +62,30 @@ bool FilterGraph::setEnabled(int index, bool enabled)
     return true;
 }
 
+bool FilterGraph::setMode(int index, const QString &id)
+{
+    auto *node = at(index);
+    const auto *previous = node ? FilterCatalog::find(node->definitionId) : nullptr;
+    const auto *next = FilterCatalog::find(id);
+    if (!previous || !next || !previous->modes.contains(id) || node->definitionId == id) return false;
+    const auto values = node->parameters;
+    node->definitionId = id;
+    node->parameters.clear();
+    for (const auto &p : next->parameters) {
+        node->parameters.insert(p.id, p.defaultValue);
+        for (const auto &old : previous->parameters) {
+            if (old.id == p.id && old.type == p.type && (p.type == ParameterType::Numbers || old.choices == p.choices) &&
+                values.contains(p.id) && values.value(p.id) != old.defaultValue)
+                setParameter(index, p.id, values.value(p.id));
+        }
+    }
+    if (FilterCatalog::supportsRegions(id)) {
+        for (const auto &key : {"regions", "regionsEnabled"})
+            if (values.contains(key)) node->parameters.insert(key, values.value(key));
+    }
+    return true;
+}
+
 bool FilterGraph::setParameter(int index, const QString &parameterId, const QVariant &value)
 {
     auto *node = at(index);
@@ -99,7 +123,12 @@ bool FilterGraph::setParameter(int index, const QString &parameterId, const QVar
             if(parameter.type==ParameterType::Choice){checked=value.toString();if(FilterCatalog::isShader(node->definitionId) && parameterId=="category" && checked.toString()=="自定义 GLSL/HLSL")checked=QStringLiteral("自定义 GLSL");if(!parameter.choices.contains(checked.toString()))return false;}
             else if(parameter.type==ParameterType::Integer || parameter.type==ParameterType::Real){bool ok=false;const double number=value.toDouble(&ok);if(!ok || !std::isfinite(number) || number<parameter.minimum || number>parameter.maximum || (parameter.type==ParameterType::Integer && std::trunc(number)!=number))return false;checked=parameter.type==ParameterType::Integer?QVariant(int(number)):QVariant(number);}
             else if(parameter.type==ParameterType::Boolean){if(value.metaType().id()!=QMetaType::Bool)return false;}
-            else if(parameter.type==ParameterType::File){if(value.metaType().id()!=QMetaType::QString || value.toString().contains(QChar(0)))return false;}
+            else if (parameter.type == ParameterType::Numbers) {
+                const auto text = value.toString().trimmed();
+                if (!parameter.acceptsNumbers(text)) return false;
+                checked = text;
+            }
+            else if(parameter.type==ParameterType::File || parameter.type==ParameterType::Text){if(value.metaType().id()!=QMetaType::QString || value.toString().contains(QChar(0)))return false;}
             node->parameters.insert(parameterId, checked);
             return true;
         }

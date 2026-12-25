@@ -19,7 +19,7 @@ cmake --build --preset windows-mingw-release
 
 | 组件 | 准备入口与核对方式 |
 | --- | --- |
-| VS/Python | `tools/build-vapoursynth.ps1`、`stage-vapoursynth-runtime.ps1`；当前锁定 R81 更新用 `update-vapoursynth-runtime.py`，核对 runtime-components 清单 |
+| VS/Python | `tools/build-vapoursynth.ps1`、`stage-vapoursynth-runtime.ps1`；当前锁定 R83RC1 更新用 `update-vapoursynth-runtime.py`，核对 runtime-components 清单。去色带依赖由 `stage-vs-deband.py` 和 `vs-deband-wheels.json` 固定，要求 Python 3.15 x64 和 Windows tar.exe |
 | 插件/模型 | `install-analysis-plugins.ps1`、`stage-shaders.ps1`；API4，RIFE 使用 NCNN 的 param/bin，不能用 PKL 替代 |
 | Native/FFmpeg | [API20 指南](native-api20-build.md)；固定上游、完整补丁、匹配 shared SDK/DLL |
 | 高精度图片/色彩 | `image-runtime.cmake`、`jxl-runtime.cmake`、`color-runtime.cmake`、`awj-runtime.cmake`；依赖来源与哈希在脚本中 |
@@ -77,3 +77,7 @@ mpv-shaders/2026.11.13/VS-GUI-mpv-shaders-optional.7z
 ```
 
 只需上传现成 `.7z`，无需重新压缩、改名或手写下载清单；可附带同名 `.sha256` 供人工核对。版本从目录 `2026.11.13` 读取，后续更新使用更高的点分版本目录。客户端读取仓库接口提供的大小和SHA256，验证后识别包内 `shaders/mpv-shaders.7z` 与 `shaders/mpv-shaders/manifest.json`，整体安装到程序 `shaders` 目录并写入组件版本。保持这两个相对路径，避免再包一层 `shaders`。应用后重启使滤镜列表重新发现扩展库；Anime4K、MoeSR和自定义shader保留。
+
+### VS 扩展包
+
+`tools/stage-vapoursynth-runtime.ps1` 调用 `stage-vs-catalog.py`，通过 Windows curl.exe、tar.exe 和 Python 安装 `vs-extensions.json` 的固定文件。应用侧读取 `tools/vapoursynth/catalog.json`。组件缺失时先核对同目录 packages.json 及 extra 子目录。参阅[插件覆盖清单](vs-plugins.md)。

@@ -1,3 +1,4 @@
+#include "runtime/FfmpegVersions.h"
 #include <QClipboard>
 #include <QApplication>
 #include <QScreen>
@@ -486,7 +487,7 @@ void PlayerWindow::captureImage(bool source,const QString &directory,const QStri
     else arguments<<"-i"<<"pipe:0";
     arguments<<"-frames:v"<<"1"<<"-vf"<<conversion+",format=gbrpf32le"<<"-pix_fmt"<<"gbrpf32le"<<"-f"<<"rawvideo"<<"pipe:1";
     screenshotPending_=true;
-    const auto bundled=QDir(QCoreApplication::applicationDirPath()).filePath("ffmpeg.exe");
+    const auto bundled=ffTool("extract", "ffmpeg");
     process->start(QFileInfo::exists(bundled)?bundled:QStringLiteral("ffmpeg.exe"),arguments);
     if(direct_)return;
     for(int plane=0;plane<4;++plane)if(!frame.planes[plane].isEmpty()){const int width=plane>0&&value<40?(frame.width+(1<<subW)-1)>>subW:frame.width;const int height=plane>0&&value<40?(frame.height+(1<<subH)-1)>>subH:frame.height;for(int y=0;y<height;++y)process->write(frame.planes[plane].constData()+y*frame.strides[plane],width*bytes);}process->closeWriteChannel();

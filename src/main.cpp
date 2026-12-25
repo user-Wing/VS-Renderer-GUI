@@ -1,3 +1,4 @@
+#include "runtime/FfmpegVersions.h"
 #include <QMessageBox>
 #include "runtime/PortableSession.h"
 #include "runtime/RegistryCleanup.h"
@@ -63,6 +64,7 @@ int main(int argc, char *argv[])
         return 1;
     }
     vsr::migratePortableLayout();
+    vsr::loadFfmpegLibraries("compare");
     QApplication::setApplicationName(QStringLiteral("VS Renderer"));
     QApplication::setOrganizationName(QStringLiteral("VSRenderer"));
     QApplication::setApplicationVersion(QStringLiteral(VSR_VERSION));

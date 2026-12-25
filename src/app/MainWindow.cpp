@@ -1,3 +1,4 @@
+#include "ui/FfmpegVersionsPage.h"
 #include "runtime/PortableLayout.h"
 #include "ui/ShortcutTable.h"
 #include "app/MainWindow.h"
@@ -518,8 +519,8 @@ QWidget *MainWindow::buildSettingsPage()
     layout->setContentsMargins(12, 12, 12, 12);
     auto *categories = new QListWidget(page);
     categories->setObjectName("rendererSettingsCategories");
-    categories->addItems({QStringLiteral("基本设置"), QStringLiteral("主题设置"), QStringLiteral("FFmpeg"),
-                          QStringLiteral("论坛设置"), QStringLiteral("版本与组件")});
+    categories->addItems({QStringLiteral("基本设置"), QStringLiteral("主题设置"), QStringLiteral("论坛设置"),
+                          QStringLiteral("版本和组件"), QStringLiteral("ffmpeg版本管理")});
     categories->setFixedWidth(145);
     layout->addWidget(categories);
     auto *stack = new QStackedWidget(page);
@@ -594,36 +595,6 @@ QWidget *MainWindow::buildSettingsPage()
         setStatus(ok ? QStringLiteral("主题已保存。") : QStringLiteral("无法写入主题配置。"), !ok);
     }));
 
-    auto *encoding = addCategory();
-    auto *ffmpegRow = new QWidget(page);
-    auto *ffmpegLayout = new QHBoxLayout(ffmpegRow);
-    ffmpegLayout->setContentsMargins(0, 0, 0, 0);
-    auto *ffmpeg = new QLineEdit(vsr::rendererSettings().value("export/ffmpegExecutable").toString(), ffmpegRow);
-    ffmpeg->setObjectName("rendererFfmpegExecutable");
-    ffmpeg->setPlaceholderText(QStringLiteral("留空自动查找"));
-    ffmpegLayout->addWidget(ffmpeg, 1);
-    auto *browse = new QPushButton(QStringLiteral("浏览"), ffmpegRow);
-    ffmpegLayout->addWidget(browse);
-    encoding->addRow(QStringLiteral("导出用 FFmpeg"), ffmpegRow);
-    hint(encoding, QStringLiteral("仅应用于 VSR 导出。导出命令以有效的绝对路径开头时，使用该路径。"));
-    auto *saveFfmpeg = new QPushButton(QStringLiteral("保存 FFmpeg 设置"), page);
-    encoding->addRow(saveFfmpeg);
-    connect(browse, &QPushButton::clicked, page, [page, ffmpeg] {
-        const auto path = QFileDialog::getOpenFileName(page, QStringLiteral("选择 FFmpeg"), ffmpeg->text(), "FFmpeg (*.exe)");
-        if (!path.isEmpty()) ffmpeg->setText(QDir::toNativeSeparators(path));
-    });
-    connect(saveFfmpeg, &QPushButton::clicked, this, [this, ffmpeg] {
-        const auto path = ffmpeg->text().trimmed();
-        const QFileInfo executable(path);
-        if (!path.isEmpty() && (!executable.isAbsolute() || !executable.isFile() ||
-            executable.suffix().compare("exe", Qt::CaseInsensitive) != 0)) {
-            setStatus(QStringLiteral("请选择存在的 FFmpeg 可执行文件。"), true);
-            return;
-        }
-        vsr::rendererSettings().setValue("export/ffmpegExecutable", path);
-        setStatus(QStringLiteral("FFmpeg 设置已保存。"));
-    });
-
     auto *forum = addCategory();
     auto *remember = new QCheckBox(QStringLiteral("记住论坛登录"), page);
     remember->setObjectName("rendererForumRememberLogin");
@@ -672,6 +643,9 @@ QWidget *MainWindow::buildSettingsPage()
     auto *components = new ComponentDownloads(page);
     components->setMinimumHeight(360);
     versions->addRow(components);
+
+    auto *encoding = addCategory();
+    encoding->addRow(new FfmpegVersionsPage(page));
 
     categories->addItem(QStringLiteral("快捷键"));
     stack->addWidget(buildShortcutSettings());
@@ -868,6 +842,14 @@ void MainWindow::setupParameterPanel(const Ui::RendererPage &form)
 {
     parameterEditor_ = new ParameterEditor(form.rendererParameters);
     form.rendererParameters->setWidget(parameterEditor_);
+    connect(parameterEditor_, &ParameterEditor::modeChanged, this, [this](const QString &instance, const QString &id) {
+        const int row = pipelineList_->currentRow();
+        const auto *node = graph_.at(row);
+        if (!node || node->instanceId != instance || !graph_.setMode(row, id)) return;
+        activePreset_.clear();
+        refreshPipeline(row);
+        setStatus(QStringLiteral("已切换实现，保留兼容参数，其余恢复默认。"));
+    }, Qt::QueuedConnection);
     connect(parameterEditor_, &ParameterEditor::parameterChanged, this,
             [this](const QString &id, const QVariant &value) {
         activePreset_.clear();
@@ -1094,14 +1076,21 @@ void MainWindow::populateCatalog()
     catalogList_->clear();
     int textWidth = 0;
     for (const auto &definition : FilterCatalog::all()) {
+        if (!definition.listed) continue;
         auto *item = new QListWidgetItem(definition.name, catalogList_);
         textWidth = std::max(textWidth, catalogList_->fontMetrics().horizontalAdvance(definition.name));
         item->setData(Qt::UserRole, definition.id);
-        item->setData(Qt::UserRole + 1, definition.name + ' ' + definition.category);item->setData(Qt::UserRole+2,definition.category);
+        QStringList keywords{definition.name, definition.category, definition.id, definition.description, definition.pluginNamespace};
+        for (const auto &mode : definition.modes) {
+            keywords << mode;
+            if (const auto *alternate = FilterCatalog::find(mode)) keywords << alternate->name;
+        }
+        item->setData(Qt::UserRole + 1, keywords.join(' '));
+        item->setData(Qt::UserRole + 2, definition.category);
         item->setToolTip(QStringLiteral("%1 · %2\n%3\n依赖 namespace: %4").arg(definition.name, definition.category, definition.description, definition.pluginNamespace));
     }
     auto *sidebar = findChild<QWidget *>(QStringLiteral("processingSidebar"));
-    sidebar->setMinimumWidth(std::max(sidebar->minimumWidth(), textWidth + 44));
+    sidebar->setMinimumWidth(std::max(sidebar->minimumWidth(), std::min(textWidth, 240) + 44));
     if (catalogList_->count() > 0)
         catalogList_->setCurrentRow(0);
 }

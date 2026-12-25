@@ -220,6 +220,13 @@ private slots:
         QVERIFY(extra.error.isEmpty());QVERIFY(extra.ffmpegArguments.contains(QStringLiteral("comment=C:\\_keep")));
         QVERIFY(plan.ffmpegArguments.contains(QDir::toNativeSeparators(source)));
         QVERIFY(plan.ffmpegArguments.contains(QDir::toNativeSeparators(output)));
+        const auto tagged = ExportPipeline::buildPlan(command, source, output, script, directory.path(), {}, {}, "_Range=vs.RANGE_LIMITED\n_Range=vs.RANGE_FULL");
+        QVERIFY(tagged.error.isEmpty());
+        QCOMPARE(tagged.vspipeArguments.mid(0, 2), QStringList({"--outputindex", "0"}));
+        QVERIFY(tagged.vspipeArguments.contains("mkv"));
+        QVERIFY(tagged.ffmpegArguments.contains("-color_range:v"));
+        QVERIFY(tagged.ffmpegArguments.contains("pc"));
+        QVERIFY(!tagged.ffmpegArguments.contains("yuv4mpegpipe"));
         const int pipeInput = plan.ffmpegArguments.indexOf(QStringLiteral("yuv4mpegpipe"));
         QVERIFY(pipeInput > 0);
         QCOMPARE(plan.ffmpegArguments.at(pipeInput + 1), QStringLiteral("-i"));
@@ -318,17 +325,19 @@ private slots:
             "import vapoursynth as vs\n"
             "clip = vs.core.std.BlankClip(width=64, height=36, format=vs.YUV420P8, "
             "length=3, fpsnum=6, fpsden=1)\n"
+            "clip.set_output(1)\n"
+            "clip = vs.core.std.SetFrameProps(clip, _Range=vs.RANGE_FULL)\n"
             "clip.set_output()\n");
         scriptFile.close();
 
         const QString command = QStringLiteral(
             "\"%1\" -hide_banner -loglevel error -y -i <输入文件> "
             "-map 0:v:0? -map 0:a:0? -c:v mpeg4 -c:a aac <输出文件>").arg(ffmpeg);
-        ExportPlan plan = ExportPipeline::buildPlan(command, source, output, script, appDir);
+        ExportPlan plan = ExportPipeline::buildPlan(command, source, output, script, appDir, {}, {}, stopEarly ? QString() : QString("_Range=vs.RANGE_FULL"));
         QVERIFY2(plan.error.isEmpty(), qPrintable(plan.error));
 
         ExportPipeline pipeline;
-        plan.vspipeArguments[1] = QStringLiteral("1");
+        plan.vspipeArguments[plan.vspipeArguments.indexOf("--requests") + 1] = QStringLiteral("1");
         QSignalSpy progress(&pipeline, &ExportPipeline::progress);
         QSignalSpy finished(&pipeline, &ExportPipeline::finished);
         QVERIFY(pipeline.start(plan));

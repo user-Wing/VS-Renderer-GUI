@@ -12,7 +12,9 @@ enum class ParameterType {
     Real,
     Boolean,
     Choice,
-    File
+    File,
+    Text,
+    Numbers
 };
 
 struct ParameterDefinition {
@@ -24,6 +26,8 @@ struct ParameterDefinition {
     double maximum = 0.0;
     double step = 1.0;
     QStringList choices;
+    QStringList samples{};
+    bool acceptsNumbers(const QString &text) const;
 };
 
 struct FilterDefinition {
@@ -33,6 +37,12 @@ struct FilterDefinition {
     QString pluginNamespace;
     QString description;
     QList<ParameterDefinition> parameters;
+    QString pluginFile{};
+    QString inputFormat{};
+    bool scriptFunction = false;
+    bool listed = true;
+    int firstExtra = -1;
+    QStringList modes{};
 };
 
 class FilterCatalog final {

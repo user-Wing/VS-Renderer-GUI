@@ -19,9 +19,11 @@ git rev-parse 'HEAD^{tree}'
 
 应得到 `bf9651bb2b21070332b409bafb0266e91dd4aa5c`。在本库运行 `tools/build-native-api20.ps1`，它校验合并树并应用 `patches/3fp-vsp-1.2.4.patch`。沿用 1.2.3 的 ffmpeg、vcpkg_installed 与 libraw 目录，使用带 `AVStreamGroup::nb_streams` 的 FFmpeg 63 和 bluray-3.dll。IAMF 需按下文重建。构建命令示例见下文，原版 FFF.Native.dll 缺少 VSP 外部帧和着色器接口。
 
-要包含 MoeSR 矩阵路径，先将 `VSP_LINALG_DXC` 指向 Microsoft.Direct3D.DXC 1.10.2611.19 的 x64 dxc.exe，将 `VSP_LINALG_SDK` 指向 Microsoft.Direct3D.D3D12 1.621.0 的 `build/native`。`tools/build-vsp-linalg.py` 验证内置权重和包的 SHA-256，生成 SM 6.10 内核。将输出的 `D3D12/D3D12Core.dll` 保留在程序目录下。省略这两个变量时仍可构建常规内核。
+要包含 MoeSR 矩阵路径，先将 `VSP_LINALG_DXC` 指向 Microsoft.Direct3D.DXC 1.10.2611.19 的 x64 dxc.exe，将 `VSP_LINALG_SDK` 指向 Microsoft.Direct3D.D3D12 1.621.0 的 `build/native`。`tools/build-vsp-linalg.py` 验证内置权重和包的 SHA-256，生成 SM 6.10 内核。将输出的 x64 `D3D12Core.dll` 和 `FFF.Native.dll` 放在播放器 EXE 同一目录，单文件版将两者置于运行时暂存目录根层。省略这两个变量时仍可构建常规内核。
 
 通过设置页启用，检查运行日志中的 `[LinAlg]` 设备、矩阵能力与已完成围栏。适配器必须支持 Wave32 和原生 FP16 乘加、FP32 累积。HLSL 阶段继续使用 D3D11 共享画面，Anime4K 不启用矩阵计算。
+
+矩阵计算的新增运行库只有 Agility SDK 1.621.0 的 `D3D12Core.dll`。编译好的 DXIL 和矩阵权重已嵌入 `FFF.Native.dll`。保留播放器内置的 MoeSR-50K 着色器包和原有依赖。运行时无需另装 DXC、SDK、调试层或外置模型。单文件版解包到启动器旁的临时目录，仍按原约定查找外部 FFmpeg 共享版。
 
 ## 1.2.2 历史基线
 

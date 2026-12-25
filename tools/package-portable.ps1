@@ -6,7 +6,7 @@ param(
     [string]$Strip = 'C:/Private/Soft/QT/Tools/mingw1310_64/bin/strip.exe',
     [string]$StageDirectory = '',
     [string]$OutputFile = '',
-    [switch]$IncludeOpenNgu,
+    [switch]$IncludeOpenNgu = $true,
     [ValidateRange(1,2)][int]$CompressionThreads = 2
 )
 $ErrorActionPreference = 'Stop'
@@ -41,7 +41,8 @@ $excludedDirectories += @((Join-Path $program 'LAVFilters64'), (Join-Path $progr
 if ($Edition -eq 'Lite') {
     $excludedDirectories += @((Join-Path $program 'runtime/mkvtoolnix'),(Join-Path $program 'tools/mkvtoolnix'))
 }
-& robocopy.exe $program $payload /E /COPY:DAT /DCOPY:DAT /R:2 /W:1 /NFL /NDL /NJH /NJS /NP /XD $excludedDirectories /XF '*.ini' '*.lwi' '*.ffindex' '*.pyc' '*.pdb' '*test*.exe' Qt6Test.dll '*.log' '*.before-*' '*.tmp' '*.autosave' '.awj-update-security-state*' settings.bin resource-manifest.json local-resource-sha256.json mpv-shaders.7z | Out-Null
+$excludedShaders = if ($IncludeOpenNgu) { @() } else { @('OpenNGU-*') }
+& robocopy.exe $program $payload /E /COPY:DAT /DCOPY:DAT /R:2 /W:1 /NFL /NDL /NJH /NJS /NP /XD $excludedDirectories /XF '*.ini' '*.lwi' '*.ffindex' '*.pyc' '*.pdb' '*test*.exe' Qt6Test.dll '*.log' '*.before-*' '*.tmp' '*.autosave' '.awj-update-security-state*' settings.bin resource-manifest.json local-resource-sha256.json mpv-shaders.7z @excludedShaders | Out-Null
 if ($LASTEXITCODE -ge 8) { throw 'Clean payload copy failed' }
 $ffInfo = Join-Path $payload 'tools/ffmpeg/build-info'
 New-Item -ItemType Directory -Path $ffInfo -Force | Out-Null

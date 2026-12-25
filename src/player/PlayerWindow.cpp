@@ -431,7 +431,9 @@ bool PlayerWindow::openFile(const QString &input) {
 }
 bool PlayerWindow::useD3D12() const {
     // The HLSL pipeline shares D3D11 surfaces with the optional D3D12 matrix queue.
-    return direct_ && !minimalMode_ && profile()!="Anime" && customShaderPackage_.isEmpty()
+    const int stage=fixedAnimeStage();
+    const bool shaderPreset=profile()=="Anime" && stage!=4 && stage!=5;
+    return direct_ && !minimalMode_ && !shaderPreset && customShaderPackage_.isEmpty()
         && settings_->value("experimental/d3d12",false).toBool();
 }
 bool PlayerWindow::openMedia() {

@@ -92,7 +92,7 @@ Renderer手动预览入口为`MainWindow::validateScript`；加路、换源和�
 | 社区：公开教程三栏、论坛阅读与发布 | `src/ui/CommunityPage.cpp` 管 API、教程树、章节树和账号窗口，`CommunityMarkdownEditor.cpp` 管草稿与上传，`CommunityWebView.cpp` 管 Vditor 本地消息及站点会话，背景键 `VSR-Community` |
 | 3FUI 导出：参数面板 → VS Renderer 导出插件 → Renderer 导出设置 | `plugins/3fui-export-bridge` 的底栏保持在宿主 LakeUI 面板的绘制层，`src/main.cpp` 在当前用户会话接收命令，`ExportWindow.cpp` 填入命令并保存历史 |
 | Renderer：路与时间组选段 → 独立导出队列 | `ExportWindow.cpp` 冻结 VPY，`ExportPipeline.cpp` 校验映射并从 VPY 读取选段的时间基，再为 FFmpeg 设置原片的音频和字幕起点 |
-| Renderer 设置：基本、主题、FFmpeg、论坛、快捷键、右键、快照和恢复、版本与组件 | `MainWindow::buildSettingsPage` 组装；`PageTheme.h` 管主题；`MainWindowPreviewActions.cpp` 管按键和右键；`ProjectProtection.inc` 管自动保存与手动恢复；`ShortcutTable.h` 与 `PlayerMenu.cpp` 供两端复用 |
+| Renderer 设置：基本、主题、论坛、版本和组件、ffmpeg版本管理、快捷键、右键、快照和恢复、3FUI、实验性功能 | `MainWindow::buildSettingsPage` 组装；`PageTheme.h` 管主题；`MainWindowPreviewActions.cpp` 管按键和右键；`ProjectProtection.inc` 管自动保存与手动恢复；`ShortcutTable.h` 与 `PlayerMenu.cpp` 供两端复用 |
 | Agent：发送键旁来源/模型/思考 → 对话；功能 → Skills/AGENTS、MCP/npm；自动队列 → 子会话；Token → 上下文整理 | `AgentPage.*`/`AgentPageDialogs.cpp`组装页面；`AgentComposer`管输入预览/补全，`AgentChoicePopup`管三类圆角选择浮层，`AgentMarkdownView`管消息排版与轮次过程折叠；`MainWindowAgent.cpp`注册工具，`MainWindowAgentFeatures.cpp`连接服务，`MainWindowAgentInteractions.cpp`路由命令/引用/能力；索引4，背景键`VSR-Agent` |
 | 图像分析比对：多源 → 偏移/布局 → 同坐标 RGB/原始 YUV → 对比画布导出 | `src/ui/AnalysisPage.cpp`、`MultiCompareView.cpp`、`AnalysisExport.cpp`；OpenNGU 经 `ShaderPackage` 加载，缩小默认 D3D11；该核暂不支持一致的 VS 画布导出；Native 扩展见 `patches/3fp-api20-analysis-probe.patch` |
 | BD Remux：节目识别 → 轨道/输出 → 队列 | `src/bluray/BlurayWidget.cpp` |
@@ -112,7 +112,7 @@ Cube 通过 Renderer 的普通滤镜节点和 Player 右键菜单使用。`CubeL
 | Qt | 6.8+；本地记录 6.10.2，MinGW；CMake 查找 | 编译或 GUI 启动失败 |
 | WebView2 / Markdown | NuGet SDK `Microsoft.Web.WebView2` 1.0.3719.77，可用 `VSR_WEBVIEW2_SDK` 指定。Evergreen Runtime 加载 `community-markdown/`，内含 Vditor、Lute、KaTeX、DOMPurify、Highlight.js 与按需 PDF.js | 密码登录、原生列表和基础 Markdown 仍可用 |
 | Agent Node/npm/MCP | Node 24.19.0、npm 11.17.0、MCP client/core 2.4.0；`stage-agent-runtime.ps1`固定生产包到`tools/agent`，JSONL桥提供stdio/Streamable HTTP | 缺少组件时MCP设置可安装/修复；模型对话与内置软件工具独立，许可与完整性见运行时`components.json` |
-| VapourSynth / Python | VS API4 / R81；构建和 stage 脚本，`update-vapoursynth-runtime.py` 锁定哈希 | VS 链不可用；直通路径独立 |
+| VapourSynth / Python | VS API4 / R83RC1；构建和 stage 脚本，`update-vapoursynth-runtime.py` 锁定哈希 | VS 链不可用；直通路径独立 |
 | VS 插件 | BM3D 11.0、BM3Dvk2 1.0、BestSource 22；其余随运行时保留 | 对应滤镜不可用；不能用 API3 DLL 替代 |
 | FFF.Native | API20，FFF_Project `9e4fb19` 加 #82、#83、#84，应用 `3fp-vsp-1.2.4.patch`。snapshot v23 / 608 字节，外部帧 v2 / 240 字节，动态 C ABI | 缺失时无法原生播放。声航在适配层禁用，不部署其模块。 |
 | FFmpeg | full09＋SVT420修正发行版（2026-11-15），AVX2；shared ABI：63/63/61/7/10/12，来源哈希见 `tools/ffmpeg-source.json`；编译原生VS源需设置 `VSR_FFMPEG_ROOT` | 相应解码/导出失败，单文件启动器先检查组件；SDK缺失时CMake明确失败 |
@@ -170,11 +170,21 @@ Native 高风险集中于 `.deps/fff-vsp-120/FFF.Native/3FP/Core/PlayerSession.c
 
 按 [Native 构建指南](docs/native-api20-build.md) 设置 DXC 与 Agility SDK 后构建。VSP 设置入口在 `PlayerSettings.cpp`，预设切换在 `PlayerWindow.cpp`，VSR 设置与主预览在 `MainWindow.cpp`，附加预览在 `RenderRoute.h`。两个程序分别写自身 INI。
 
+Full 和单文件运行目录均将 `D3D12Core.dll` 放在 `FFF.Native.dll` 旁。`tools/build-native-anime4k-fast.ps1` 输出两者，`tools/package-playerlite-single.ps1` 从运行时目录收集。仅需在构建机准备 DXC 与 SDK。
+
 文档纪律：结构/决策变化当天更新本地图；操作变化只改对应 docs 指南；用户可见变化写 changelog；测试按版本与轮次更新同一台账，不新建 `docs/update-版本.md`、`validation-版本.md`。原始日志留 `build/`，必要证据放 `development/evidence/`；不携带用户媒体。README、本地测试数据和开发记录不得混入上游 PR。
 
 ## 10. 当前状态
 
-当前源码版本 **1.2.5**。截图颜色入口为 `ScreenshotColor.h`、`DesktopCapture.cpp`、`ScreenshotPng.h` 和 `ImageHdrSurface.cpp`；视频源帧截图入口保持既有行为。WGC 编译需要 MSVC C++ 工具和 Windows SDK C++/WinRT（`tools/build-wgc.ps1`），运行仅依赖系统 Windows API；`VSR_BUILD_WGC_BRIDGE=OFF` 可仅构建 DXGI/传统回退。实际 HDR/ACM/DPI/多 GPU 覆盖需另行实机验收。
+当前源码版本 **1.2.6**。插件接口由 `tools/vs-catalog.json` 定义。`merge` 和 `handled` 将额外参数并入专用节点，`modeOf` 指向已登记的同名工具，`samples` 保存可选值与显示说明。`FilterCatalog` 保留旧 ID，列表只展示 `listed` 项。`FilterGraph::setMode` 保留实例及兼容参数，`ParameterEditor` 负责选择和输入，`VpyScriptBuilder` 负责按类型输出。
+
+`tools/stage-vs-catalog.py` 按 `vs-extensions.json` 的哈希和成员清单部署到内置 Python。插件放在 `vapoursynth/extra`，生成的 VPY 按需加载，避免启动时初始化全部 GPU 依赖。新增节点须用随包运行时确认参数签名和真实出帧；覆盖清单见 [docs/vs-plugins.md](docs/vs-plugins.md)。
+
+VSR 与两种 VSP 共用 `src/ui/FfmpegVersionsPage.cpp`，分别由 `MainWindow.cpp` 和 `PlayerSettings.cpp` 挂载。目录和用途绑定存入程序旁的 `config/ffmpeg.ini`，保存时合并其他窗口新增的目录，只更新已改用途。单文件启动检查在 `src/player/main.cpp`，由 Qt 读取外层配置，缺少组件时选择本地路径。`src/runtime/FfmpegVersions.h` 解析 CLI 路径并在程序启动时为 VSP、VSR 分别预加载同 ABI 的共享库。单个进程内的预览与比对共用同一套 DLL，禁止运行中热切换。编码导出继续兼容 `renderer.ini` 的 `export/ffmpegExecutable` 和命令绝对路径。
+
+色彩范围、基础操作与去色带的目录和脚本分别在 `src/graph/FilterCatalog.cpp`、`VpyScriptBuilder.cpp`。`tools/stage-vs-deband.py` 按哈希安装脚本与插件，Neo f3kdb 仅由 avscompat 按需加载。色彩范围、SAR 和 Bob 导出使用 Matroska 管道的第 0 路，其他图保留 Y4M。
+
+截图颜色入口为 `ScreenshotColor.h`、`DesktopCapture.cpp`、`ScreenshotPng.h` 和 `ImageHdrSurface.cpp`；视频源帧截图入口保持既有行为。WGC 编译需要 MSVC C++ 工具和 Windows SDK C++/WinRT（`tools/build-wgc.ps1`），运行仅依赖系统 Windows API；`VSR_BUILD_WGC_BRIDGE=OFF` 可仅构建 DXGI/传统回退。实际 HDR/ACM/DPI/多 GPU 覆盖需另行实机验收。
 
 本地 1.2.1 Full 已部署至 `dist/VS-GUI-Full/`，这是桌面 Renderer 和 Player 快捷方式使用的目录。公开教程、论坛发布、Cube 和 Explorer 缩略图的验收见 [版本测试台账](development/validation.md)。
 
@@ -182,7 +192,7 @@ Native 高风险集中于 `.deps/fff-vsp-120/FFF.Native/3FP/Core/PlayerSession.c
 
 VSP Native 的安全/生命周期修复、可恢复丢帧和预算策略在 `patches/3fp-vsp-1.2.4.patch`；GUI 预测与失败重试入口为 `src/player/PlayerDecodeBuffer.cpp`。预算零值、缩容驻留、旧 DLL 降级、可信外部帧契约及隔离回归命令见 [Native 构建指南](docs/native-api20-build.md#native-安全与缓冲契约)。构建候选不自动更新安装目录。
 
-Anime4K 收敛为六档并迁移旧配置。生产 Native 必须关闭 `SecurityRegressionTests` 并检查不存在测试注入导出；Full 打包默认排除私有 OpenNGU 素材，本次 1.2.1 经授权随两个附件分发。实际发布状态以两端远端附件及哈希核验为准，流程见 [便携更新](docs/portable-updates.md)。
+Anime4K 收敛为六档并迁移旧配置。生产 Native 必须关闭 `SecurityRegressionTests` 并检查不存在测试注入导出；Full 与单文件版打包默认保留已提供的 OpenNGU 着色器。Full 可通过 `-IncludeOpenNgu:$false` 排除。实际发布状态以两端远端附件及哈希核验为准，流程见 [便携更新](docs/portable-updates.md)。
 
 ## 11. 故障排查
 

@@ -1,3 +1,4 @@
+#include "runtime/FfmpegVersions.h"
 #include "player/PlayerAudioMetadata.h"
 #include <QCoreApplication>
 #include <QDir>
@@ -20,7 +21,7 @@ QByteArray run(const QString &name,const QStringList &args) {
 #ifdef Q_OS_WIN
     process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args){args->flags|=CREATE_NO_WINDOW;});
 #endif
-    const auto bundled=QDir(QCoreApplication::applicationDirPath()).filePath(name);
+    const auto bundled=ffTool("metadata", name);
     process.start(QFileInfo::exists(bundled)?bundled:name,args);
     if(!process.waitForStarted(5000)){qWarning()<<"Metadata process failed to start"<<name<<process.errorString();return {};}
     if(process.state()!=QProcess::NotRunning && !process.waitForFinished(20000)){qWarning()<<"Metadata process timed out"<<name<<process.errorString();process.kill();process.waitForFinished();return {};}

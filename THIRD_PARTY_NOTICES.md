@@ -5,7 +5,9 @@
 | 组件 | 用途 | 来源 / 许可证 |
 | --- | --- | --- |
 | Qt 6.10.2 | GUI 与 Win32 平台插件 | [Qt](https://www.qt.io/)；LGPL-3.0/GPL-3.0/商业多重许可 |
-| VapourSynth R81 | VPY 执行与逐帧处理 | [VapourSynth](https://github.com/vapoursynth/vapoursynth)；LGPL-2.1 |
+| VapourSynth R83 RC1 | VPY 执行与逐帧处理 | [VapourSynth](https://github.com/vapoursynth/vapoursynth)；LGPL-2.1 |
+| Neo f3kdb r10、[xClean 去色带预设](https://github.com/mysteryx93/xClean)、CAMBI 1.2.0、NRDB dd2f56a | 去色带与评分 | [Neo f3kdb](https://github.com/HomeOfAviSynthPlusEvolution/neo_f3kdb)、[CAMBI](https://github.com/sgt0/vapoursynth-cambi)、[NRDB](https://github.com/dubhatervapoursynth/vapoursynth-nrdb) |
+| VS‑Jetpack 2.2.0、Akarin、Resize2、EdgeMasks 与 Python 依赖 | 去色带与细节蒙版 | [VS‑Jetpack](https://github.com/Jaded-Encoding-Thaumaturgy/vs-jetpack)，包元数据与许可见内置 Python 的 site-packages |
 | Python Embedded | VapourSynth Python 环境 | [Python](https://www.python.org/)；PSF License |
 | FFF Project / 3FP | 左右视频呈现 | [FFF Project](https://github.com/Lake1059/FFF_Project)；MIT |
 | FFmpeg shared libraries | 3FP 解码依赖 | [FFmpeg](https://ffmpeg.org/)；以发布包所含构建的配置为准，通常为 LGPL/GPL |
@@ -101,9 +103,9 @@ FFF.Native 的 IAMF / OBR 构建静态链接 libiamf、OAR/OBR、Abseil、Eigen�
 
 预设社区下载协议与策略参考 MIT 许可的 3fui-preset-community / VideoEnhancer，Qt 实现位于 `src/ui/PresetCommunityDialog.cpp`；原始许可保留在 `third_party/preset-community-LICENSE.txt`。
 
-## VapourSynth R81 runtime update (1.0.11)
+## VapourSynth R83 RC1 runtime update (1.0.11)
 
-The Windows runtime uses the official VapourSynth R81 ABI3 wheel (LGPL-2.1-or-later), BM3D 11.0 (MIT), BM3Dvk2 1.0 (GPL-3.0), and BestSource 22 (MIT; its bundled FFmpeg build carries additional FFmpeg licensing). Sources: https://github.com/vapoursynth/vapoursynth/tree/R81, https://github.com/HomeOfVapourSynthEvolution/VapourSynth-BM3D, https://github.com/HolyWu/VapourSynth-bm3dvk2, https://github.com/vapoursynth/bestsource. Package license texts and the pinned component hashes are installed under `runtime/python/Lib/site-packages/vapoursynth/licenses/` and `runtime-components.json`.
+The Windows runtime uses the official VapourSynth R83 RC1 ABI3 wheel (LGPL-2.1-or-later), BM3D 11.0 (MIT), BM3Dvk2 1.0 (GPL-3.0), and BestSource 22 (MIT; its bundled FFmpeg build carries additional FFmpeg licensing). Sources: https://github.com/vapoursynth/vapoursynth/tree/R81, https://github.com/HomeOfVapourSynthEvolution/VapourSynth-BM3D, https://github.com/HolyWu/VapourSynth-bm3dvk2, https://github.com/vapoursynth/bestsource. Package license texts and the pinned component hashes are installed under `runtime/python/Lib/site-packages/vapoursynth/licenses/` and `runtime-components.json`.
 
 ## 1.1.0 本地资源更新
 
@@ -122,3 +124,9 @@ LibRaw 0.21.4: camera RAW development, dynamically loaded by FFF.Native.dll. Sou
 ## TrueToneCap 桌面颜色策略参考
 
 截图颜色分类与桌面最大 RGB 饱和策略参考 [TrueToneCap](https://github.com/luoye-cpu/TrueToneCap/tree/a855dc21ed6c81ddb762a03c8dd3bf684159e278)，固定提交 `a855dc21ed6c81ddb762a03c8dd3bf684159e278`，Copyright TrueToneCap contributors，Apache-2.0。策略改写位于 `src/color/ScreenshotColor.h`（2026-11-17，C++ 类型、非有限值和 signed RGB 处理）；许可见 [third_party/truetonecap/LICENSE](third_party/truetonecap/LICENSE)。未复用其二进制、模型、WinUI 或旧 Qt sidecar。根项目 MIT 许可保持不变。
+
+### 1.2.6 扩展插件与版本管理
+
+扩展包来自 [VSRepo](https://github.com/vapoursynth/vsrepo) 所列上游和 PyPI。原始发布地址、归档校验值和使用的成员见 [vs-extensions.json](tools/vs-extensions.json)，在完整版中为 `tools/vapoursynth/packages.json`。含 NVIDIA CUDA NVRTC、VSZip、DFTTest2 和社区脚本等，依赖各自许可。归档提供的许可文件随对应扩展部署，重新分发前需单独核对第三方许可。
+
+FFmpeg 版本管理参考 [3FUI 10e73ad](https://github.com/Lake1059/FFmpegFreeUI/tree/10e73ad0ad42e44795b60217cb483ad63425642a) 的目录分组和功能分配方式，用 Qt 实现。

@@ -55,12 +55,28 @@ public:
         transparency_=std::clamp(settings.value("transparency",20).toInt(),0,100);brightness_=std::clamp(settings.value("brightness",80).toInt(),0,180);
         const bool active=!image_.isNull() || color_.isValid();
         const auto base=originalStyle_.isEmpty() || originalStyle_.contains('{')?originalStyle_:QString("%1{%2}").arg(target_->objectName().isEmpty()?QString("QWidget"):QString("QWidget#%1").arg(target_->objectName()),originalStyle_);
-        target_->setStyleSheet(base+(active?QStringLiteral(
+        auto style = base+(active?QStringLiteral(
             "\nQWidget[pageThemeContainer=\"true\"]{background:transparent;color:#e8eaed;}"
             "QAbstractScrollArea[pageThemeContainer=\"true\"]{background:rgba(24,26,32,100);}"
             "QAbstractScrollArea[pageThemeContainer=\"true\"] QWidget[pageThemeContainer=\"true\"]{background:transparent;}"
             "QScrollArea#rendererParameters,QTableWidget#filterRegions{background:transparent;}"
-            "QWidget#rendererParameterPanel QLabel{background:transparent;color:#e8eaed;}"):QString()));
+            "QWidget#rendererParameterPanel QLabel{background:transparent;color:#e8eaed;}"):QString());
+        if (active && key == "VSR-Settings") {
+            style += QStringLiteral(R"(
+                #rendererSettingsPage QAbstractScrollArea, #rendererSettingsPage QHeaderView::section,
+                #rendererSettingsPage QLabel, #rendererSettingsPage QCheckBox, #rendererSettingsPage QRadioButton,
+                #rendererSettingsPage QComboBox, #rendererSettingsPage QLineEdit, #rendererSettingsPage QAbstractSpinBox,
+                #rendererSettingsPage QPushButton, #rendererSettingsPage QToolButton {
+                    background: transparent; alternate-background-color: transparent; color: #e8eaed;
+                }
+                #rendererSettingsPage QPushButton:hover, #rendererSettingsPage QToolButton:hover,
+                #rendererSettingsPage QComboBox:hover { background: rgba(255,255,255,28); }
+                #rendererSettingsPage QComboBox QAbstractItemView, #rendererSettingsPage QAbstractItemView QComboBox,
+                #rendererSettingsPage QAbstractItemView QLineEdit { background: #292b30; color: #e8eaed; }
+                #rendererSettingsPage QAbstractItemView::item:selected { background: #304761; color: #ffffff; }
+            )");
+        }
+        target_->setStyleSheet(style);
         setVisible(active);if(active)styleContainers();update();target_->update();
     }
 protected:

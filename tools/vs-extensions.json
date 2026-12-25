@@ -1,0 +1,591 @@
+{
+  "vsrepo/abrz": {
+    "url": "https://github.com/dnjulek/vapoursynth-adaptivebinarize/releases/download/r1/AdaptiveBinarize-r1-win64.7z",
+    "sha256": "a06ae9b8e18e1f8ee6ad2282179e4b4a13718d80d65e57adb871c70e0f6c8d34",
+    "files": {
+      "AdaptiveBinarize.dll": "vapoursynth/extra/isolated-abrz/AdaptiveBinarize.dll"
+    }
+  },
+  "vsrepo/anime4kcpp": {
+    "url": "https://github.com/TianZerL/Anime4KCPP/releases/download/v3.2.0/Anime4KCPP-Filter-AVS-VS-v3.2.0-x86-x64-MSVC.zip",
+    "sha256": "61aa13b238688a482d5d6e2cde38e86a4c223e75f54ac9a411b65540d03abae2",
+    "files": {
+      "x64/ac_filter_avs_vs.dll": "vapoursynth/extra/isolated-anime4kcpp/ac_filter_avs_vs.dll"
+    }
+  },
+  "vsrepo/areafilter": {
+    "url": "https://github.com/yuygfgg/Vapoursynth-areafilter/releases/download/R2/release-windows-amd64.zip",
+    "sha256": "550ed2ecdfd575db7002c1c7bce4fc38ae04362674cbf8a86dc2d23a12845f5c",
+    "files": {
+      "areafilter.dll": "vapoursynth/extra/isolated-areafilter/areafilter.dll"
+    }
+  },
+  "vsrepo/artyfox": {
+    "url": "https://github.com/artyfoxx/artyfox-plugin/releases/download/R21/artyfox.zip",
+    "sha256": "6e089e8d181b29b2dee299839b4b55a76f8cd65ffa18f553e2b4878ee92669fe",
+    "files": {
+      "artyfox.dll": "vapoursynth/extra/isolated-artyfox/artyfox.dll"
+    }
+  },
+  "pypi/atwt": {
+    "url": "https://files.pythonhosted.org/packages/f9/37/0837a2050a299a091a73682b1b94060106fd6121c3ed78783c062df56d10/vapoursynth_atwt-2-py3-none-win_amd64.whl",
+    "sha256": "429417468bdc70099da585b9712cde30c69cff9db3728ad8029cd6b5e671b9be",
+    "files": {
+      "vapoursynth_atwt-2.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-atwt/LICENSE",
+      "vapoursynth/plugins/atwt.dll": "vapoursynth/extra/wheels-atwt/atwt.dll"
+    }
+  },
+  "pypi/awarp": {
+    "url": "https://files.pythonhosted.org/packages/cb/ef/e5ec833e519288166dc24f6c7564218f960057e5ed0e4f30387a478cb8c6/vapoursynth_awarp-3.1-py3-none-win_amd64.whl",
+    "sha256": "49112a785ab9626b03c7c423371d14061911afc6de5a4c5e5f428afb12e38eba",
+    "files": {
+      "vapoursynth/plugins/awarp.dll": "vapoursynth/extra/wheels-awarp/awarp.dll",
+      "vapoursynth_awarp-3.1.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-awarp/LICENSE"
+    }
+  },
+  "pypi/bifrost": {
+    "url": "https://files.pythonhosted.org/packages/d5/01/863a55724fd35b175e571b20946736717852e7c8ed6ed7a10462c9f76a5b/vapoursynth_bifrost-4.0-py3-none-win_amd64.whl",
+    "sha256": "8d30dd3c99b09b71c470486440a2143d02a01f05eb5d9760126289692b9dc7fa",
+    "files": {
+      "vapoursynth_bifrost-4.0.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-bifrost/LICENSE",
+      "vapoursynth/plugins/bifrost.dll": "vapoursynth/extra/wheels-bifrost/bifrost.dll"
+    }
+  },
+  "vsrepo/checkmate": {
+    "url": "https://github.com/dnjulek/vapoursynth-checkmate/releases/download/r2/Checkmate-r2-win64.7z",
+    "sha256": "8749a4b1beac219be6b4e95bd9cd0286cf31b0618b68524c53c126d446e6853d",
+    "files": {
+      "checkmate.dll": "vapoursynth/extra/isolated-checkmate/checkmate.dll"
+    }
+  },
+  "vsrepo/chromanr": {
+    "url": "https://github.com/dnjulek/vapoursynth-chromanr/releases/download/R1/vapoursynth-chromanr-r1.7z",
+    "sha256": "cbe95670e9ca37e95988298a74ed970ad1c015136c28aca885771c0a4a1d2691",
+    "files": {
+      "chromanr.dll": "vapoursynth/extra/isolated-chromanr/chromanr.dll"
+    }
+  },
+  "vsrepo/chromanrcuda": {
+    "url": "https://github.com/dnjulek/vapoursynth-chromanrcuda/releases/download/r1/vapoursynth-chromanrcuda-r1.7z",
+    "sha256": "9dede12437421d62644d54bfdba0a6e82ff93522fefe1bf0a725998714765f09",
+    "files": {
+      "vapoursynth-chromanrcuda-r1/chromanrcuda.dll": "vapoursynth/extra/isolated-chromanrcuda/chromanrcuda.dll"
+    }
+  },
+  "vsrepo/cv_ccl": {
+    "url": "https://github.com/dtlnor/VapourSynth-cv_ccl_filter/releases/download/v0.2.1/cv_ccl_filter.7z",
+    "sha256": "c784b2d3978852e84c70b24226d2cf7ec7ba9eaee802a4ed8b403ec47bab1d6c",
+    "files": {
+      "cv_ccl_filter.dll": "vapoursynth/extra/isolated-cv_ccl/cv_ccl_filter.dll"
+    }
+  },
+  "vsrepo/cv_hfs": {
+    "url": "https://github.com/dnjulek/VapourSynth-cv_hfs/releases/download/r1/cv_hfs-r1-win64.7z",
+    "sha256": "9c89262380dea30c639b8542b915b26119522924b4fce945a347eee682f50bf8",
+    "files": {
+      "cv_hfs.dll": "vapoursynth/extra/isolated-cv_hfs/cv_hfs.dll"
+    }
+  },
+  "vsrepo/cv_inpaint": {
+    "url": "https://github.com/dnjulek/VapourSynth-cv_inpaint/releases/download/r1/cv_inpaint-r1-win64.7z",
+    "sha256": "1bc30f198a831f08b90c115a16caf4df22725ada0d6b89418ad32249d5022cdb",
+    "files": {
+      "cv_inpaint.dll": "vapoursynth/extra/isolated-cv_inpaint/cv_inpaint.dll"
+    }
+  },
+  "pypi/descratch": {
+    "url": "https://files.pythonhosted.org/packages/55/f1/3a8e0bceb4aeadac38013da890599f7e2d14694cf668d14798a4d47d29ee/vapoursynth_descratch-4.0-py3-none-win_amd64.whl",
+    "sha256": "da5fdec4b63a9a5181c9b7ea797d5e4db6747d6158054ae537aafe0c5359f278",
+    "files": {
+      "vapoursynth_descratch-4.0.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-descratch/LICENSE",
+      "vapoursynth/plugins/descratch.dll": "vapoursynth/extra/wheels-descratch/descratch.dll"
+    }
+  },
+  "pypi/dmetrics": {
+    "url": "https://files.pythonhosted.org/packages/9b/60/30d231a837264cbbb79d2f200754b73e95ab0e5e24284ee7199728372e20/vapoursynth_dmetrics-2.0-py3-none-win_amd64.whl",
+    "sha256": "251a287cf3c5b0049d4f04725ac845b0f0aa3176adcaec8f7e637eb9855de614",
+    "files": {
+      "vapoursynth/plugins/dmetrics.dll": "vapoursynth/extra/wheels-dmetrics/dmetrics.dll"
+    }
+  },
+  "pypi/edgefixer": {
+    "url": "https://files.pythonhosted.org/packages/95/41/78b67a8a7b0f60af098c8a1e63e16435ab73808dcd2db54014ddf93a79f9/vapoursynth_edgefixer-3.0-py3-none-win_amd64.whl",
+    "sha256": "9b2b10ccd41c6bf046f1f988c4a451a3e4c7998a5e8bc8bef2542ffd437a367e",
+    "files": {
+      "vapoursynth/plugins/edgefixer.dll": "vapoursynth/extra/wheels-edgefixer/edgefixer.dll"
+    }
+  },
+  "vsrepo/eedi3": {
+    "url": "https://github.com/vapoursynth/vs-eedi3-obsolete/releases/download/R1/eedi3-r1.7z",
+    "sha256": "5182f202064d105b9130bd8c73d13d9cd44797e1211578b2b6e24a5fcad99e1b",
+    "files": {
+      "win64/EEDI3.dll": "vapoursynth/extra/isolated-eedi3/EEDI3.dll"
+    }
+  },
+  "vsrepo/eedi3vk": {
+    "url": "https://github.com/Sunflower-Dolls/Vapoursynth-EEDI3VK/releases/download/R1.2/release-windows-amd64.zip",
+    "sha256": "a79da796d775c1fd9b006b98f4197c6ae1ec97573b625d0615337367a76af55a",
+    "files": {
+      "release-windows-amd64/libeedi3vk.dll": "vapoursynth/extra/isolated-eedi3vk/libeedi3vk.dll"
+    }
+  },
+  "vsrepo/ehist": {
+    "url": "https://github.com/dnjulek/vapoursynth-equalizehist/releases/download/r2/EqualizeHist-r2.7z",
+    "sha256": "f548fc404a9010d996cd6b9d6a1c1293a1a32da27793bff7ddfd854a4c19c44e",
+    "files": {
+      "EqualizeHist.dll": "vapoursynth/extra/isolated-ehist/EqualizeHist.dll"
+    }
+  },
+  "pypi/fftspectrum_rs": {
+    "url": "https://files.pythonhosted.org/packages/57/92/7409c611b1e71fe2cba74d1a0bb0c8c31037f55de077b65545f493b81fdf/vapoursynth_fftspectrum_rs-1.0.13-py3-none-win_amd64.whl",
+    "sha256": "6413142fe9760f42739e450be67d1317a5762dcd2761f66bb68d710e03879300",
+    "files": {
+      "vapoursynth/plugins/fftspectrum_rs/fftspectrum_rs.dll": "vapoursynth/extra/wheels-fftspectrum_rs/fftspectrum_rs.dll",
+      "vapoursynth_fftspectrum_rs-1.0.13.dist-info/licenses/LICENSE.md": "vapoursynth/extra/wheels-fftspectrum_rs/LICENSE.md"
+    }
+  },
+  "vsrepo/grwrld": {
+    "url": "https://github.com/Asd-g/AviSynthPlus-grayworld/releases/download/1.0.4/grayworld-1.0.4.7z",
+    "sha256": "0ba9fe9939b0934bdc7b446d625112780577ebc099f6b29994cde2317e6c6201",
+    "files": {
+      "x64/grayworld.dll": "vapoursynth/extra/isolated-grwrld/grayworld.dll",
+      "LICENSE": "vapoursynth/extra/isolated-grwrld/LICENSE"
+    }
+  },
+  "pypi/hysteresis": {
+    "url": "https://files.pythonhosted.org/packages/a2/74/039b3291d402be943a15326ffebef9ae15c035e52e62286b68c65f48b759/vapoursynth_hysteresis-1.5.0-py3-none-win_amd64.whl",
+    "sha256": "9c7c1dd61dd46179a29a94e0e8252e2e8bf41e2b533609f53db653eefeafad08",
+    "files": {
+      "vapoursynth/plugins/hysteresis/hysteresis.avx2.dll": "vapoursynth/extra/wheels-hysteresis/hysteresis.avx2.dll",
+      "vapoursynth/plugins/hysteresis/hysteresis.dll": "vapoursynth/extra/wheels-hysteresis/hysteresis.dll",
+      "vapoursynth/plugins/hysteresis/hysteresis.zn4.dll": "vapoursynth/extra/wheels-hysteresis/hysteresis.zn4.dll",
+      "vapoursynth_hysteresis-1.5.0.dist-info/licenses/LICENSE.md": "vapoursynth/extra/wheels-hysteresis/LICENSE.md"
+    }
+  },
+  "pypi/iccc": {
+    "url": "https://files.pythonhosted.org/packages/e3/cb/6176b2bf9b5438f14dfd3977e0af229c0a13927e4bf018ab9e256ba4a32a/vapoursynth_iccconvert-6.2-py3-none-win_amd64.whl",
+    "sha256": "ff369f83a846835899386d95a96acc99293122e7fc496291eb1a058db43ae93b",
+    "files": {
+      "vapoursynth/plugins/libiccc.dll": "vapoursynth/extra/wheels-iccc/libiccc.dll",
+      "vapoursynth_iccconvert-6.2.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-iccc/LICENSE"
+    }
+  },
+  "vsrepo/julek": {
+    "url": "https://github.com/dnjulek/vapoursynth-julek-plugin/releases/download/r3/vapoursynht-julek-plugin-r3-win64.7z",
+    "sha256": "f1cca38750e814bccc0a913c343a26ce3c48f1404a3d26d3846b8f4e5d52cf3e",
+    "files": {
+      "julek.dll": "vapoursynth/extra/isolated-julek/julek.dll"
+    }
+  },
+  "vsrepo/knlm": {
+    "url": "https://github.com/Khanattila/KNLMeansCL/releases/download/v1.1.1/KNLMeansCL-v1.1.1.zip",
+    "sha256": "37a063817a7dc172dc57563c2eb636b1e729aac9fae41af5a6b5ace01983e539",
+    "files": {
+      "x64/KNLMeansCL.dll": "vapoursynth/extra/isolated-knlm/KNLMeansCL.dll",
+      "LICENSE.txt": "vapoursynth/extra/isolated-knlm/LICENSE.txt"
+    }
+  },
+  "vsrepo/mtcm": {
+    "url": "https://github.com/dnjulek/vapoursynth-mtcombmask/releases/download/r1/MTCombMask-r1-win64.7z",
+    "sha256": "1af0ff4aefc2cc0966f0dbef84c6a37da29421bd1c5cfeb2b90cd15d28e4cfb9",
+    "files": {
+      "MTCombMask.dll": "vapoursynth/extra/isolated-mtcm/MTCombMask.dll"
+    }
+  },
+  "vsrepo/neo_fft3d": {
+    "url": "https://github.com/HomeOfAviSynthPlusEvolution/neo_FFT3D/releases/download/r13/neo_FFT3D_r13.7z",
+    "sha256": "dc7e63c3f7de3e24819258e0f73434e195e3719af29cd8d359ec0948c76f64b4",
+    "files": {
+      "x64/neo-fft3d.dll": "vapoursynth/extra/isolated-neo_fft3d/neo-fft3d.dll",
+      "LICENSE": "vapoursynth/extra/isolated-neo_fft3d/LICENSE"
+    }
+  },
+  "vsrepo/neo_minideen": {
+    "url": "https://github.com/HomeOfAviSynthPlusEvolution/MiniDeen/releases/download/r11/neo_minideen_r11.7z",
+    "sha256": "746175c1b4dc3ad9a4cf73933bbec80e45c333c298733bb45f7bce001339ac57",
+    "files": {
+      "x64/neo-minideen.dll": "vapoursynth/extra/isolated-neo_minideen/neo-minideen.dll",
+      "LICENSE": "vapoursynth/extra/isolated-neo_minideen/LICENSE"
+    }
+  },
+  "vsrepo/neo_tmedian": {
+    "url": "https://github.com/HomeOfAviSynthPlusEvolution/neo_TMedian/releases/download/r2/neo_TMedian_r2.7z",
+    "sha256": "17fbeaa41192fef9e3bc9a93d2275ed1a1075979a6a3074d299a7a833b2efa75",
+    "files": {
+      "x64/neo-tmedian.dll": "vapoursynth/extra/isolated-neo_tmedian/neo-tmedian.dll",
+      "LICENSE": "vapoursynth/extra/isolated-neo_tmedian/LICENSE"
+    }
+  },
+  "vsrepo/neo_vd": {
+    "url": "https://github.com/HomeOfAviSynthPlusEvolution/neo_Vague_Denoiser/releases/download/r3/Release_r3.zip",
+    "sha256": "f2709d72a7cc6f757c042f4e300409475dbe05b5dae6ff67acafad51691c6f5e",
+    "files": {
+      "msvc-x64/neo-vague-denoiser.dll": "vapoursynth/extra/isolated-neo_vd/neo-vague-denoiser.dll"
+    }
+  },
+  "pypi/noise": {
+    "url": "https://files.pythonhosted.org/packages/e9/b2/74caf326050f8ae03d8a6e24f810d5cca36f31f18dba5a77eb0c26a8eb02/vsnoise-1.3-py3-none-win_amd64.whl",
+    "sha256": "39201f4c0ed11d4d3f44e4106a039831ae1e72b57a1fa45a313a13369267d779",
+    "files": {
+      "vapoursynth/plugins/addnoise.dll": "vapoursynth/extra/wheels-noise/addnoise.dll",
+      "vsnoise-1.3.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-noise/LICENSE"
+    }
+  },
+  "vsrepo/psm": {
+    "url": "https://github.com/dnjulek/VapourSynth-PlaneStatsMod/releases/download/r3/PlaneStatsMod-r3.7z",
+    "sha256": "22667febc08d2b1ee36c788893f4bab723b9ef9d35ce79bbcb113bfbd5313052",
+    "files": {
+      "PlaneStatsMod.dll": "vapoursynth/extra/isolated-psm/PlaneStatsMod.dll"
+    }
+  },
+  "vsrepo/recon": {
+    "url": "https://github.com/Irrational-Encoding-Wizardry/vapoursynth-reconstruct/releases/download/v0.1.0/recon.dll",
+    "sha256": "14fceace4c3bfb6f5d33c69050f0743e3b50f555b6fcf39e5595790d75aebc8c",
+    "files": {
+      "": "vapoursynth/extra/isolated-recon/recon.dll"
+    }
+  },
+  "vsrepo/removedirt": {
+    "url": "https://github.com/pinterf/RemoveDirt/releases/download/v1.1/RemoveDirt-1.1.7z",
+    "sha256": "732eaa8425d42cbe3bc4ccd2bdab74ff58eb9d58e76ee8565c0a349c0dcbe083",
+    "files": {
+      "x64_Clang/RemoveDirt.dll": "vapoursynth/extra/isolated-removedirt/RemoveDirt.dll",
+      "LICENSE": "vapoursynth/extra/isolated-removedirt/LICENSE"
+    }
+  },
+  "vsrepo/ssimulacra2": {
+    "url": "https://github.com/dnjulek/vapoursynth-ssimulacra2/releases/download/r3/vapoursynth-ssimulacra2-r3.7z",
+    "sha256": "1b1823782558ab22d8d208635717377d0315499ce97395b9d9f927a49fb7aca2",
+    "files": {
+      "ssimulacra2.dll": "vapoursynth/extra/isolated-ssimulacra2/ssimulacra2.dll"
+    }
+  },
+  "pypi/sub": {
+    "url": "https://files.pythonhosted.org/packages/7d/68/3884378ad99b45479cbf991aee3ab9e43d1eeee8386e50dce817e4509aa1/vapoursynth_subtext-7.0-py3-none-win_amd64.whl",
+    "sha256": "b8fe2c024d2f5d15eeb000ee7441105826ecd66d572615dbdfb8efb0e71e6b76",
+    "files": {
+      "vapoursynth/plugins/subtext.dll": "vapoursynth/extra/wheels-sub/subtext.dll",
+      "vapoursynth_subtext-7.0.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-sub/LICENSE"
+    }
+  },
+  "vsrepo/tcanny": {
+    "url": "https://github.com/HomeOfVapourSynthEvolution/VapourSynth-TCanny/releases/download/r14/TCanny-r14-win64.7z",
+    "sha256": "4ff024b35da0f2320328d6c3166e943fbc9436543fef891c71bda3725c6d2527",
+    "files": {
+      "TCanny.dll": "vapoursynth/extra/isolated-tcanny/TCanny.dll"
+    }
+  },
+  "vsrepo/ttmpsm": {
+    "url": "https://github.com/HomeOfVapourSynthEvolution/VapourSynth-TTempSmooth/releases/download/r4.1/TTempSmooth-r4.1-win64.7z",
+    "sha256": "51897bb867f428244c99c775231faa3e4967a2edcfb73c058363ea07a5c9a8ba",
+    "files": {
+      "TTempSmooth.dll": "vapoursynth/extra/isolated-ttmpsm/TTempSmooth.dll"
+    }
+  },
+  "vsrepo/vmaf": {
+    "url": "https://github.com/HomeOfVapourSynthEvolution/VapourSynth-VMAF/releases/download/r10/VMAF-r10-win64.7z",
+    "sha256": "4fe210bb790cfe7a6c2b518ea10c1637b6aa5e55e04be51efb7253a1e0330157",
+    "files": {
+      "VMAF.dll": "vapoursynth/extra/isolated-vmaf/VMAF.dll"
+    }
+  },
+  "vsrepo/vship_nvidia": {
+    "url": "https://codeberg.org/Line-fr/Vship/releases/download/v4.1.0/libvship_NVIDIA.zip",
+    "sha256": "75a9b581accc1fa0e4df6b152c6488b8899a8d2ae89c25bfeabb3307d9a28f4f",
+    "files": {
+      "libvship_NVIDIA.dll": "vapoursynth/extra/isolated-vship_nvidia/libvship_NVIDIA.dll"
+    }
+  },
+  "vsrepo/zbilateral": {
+    "url": "https://github.com/dnjulek/vapoursynth-zbilateral/releases/download/r1/vapoursynth-zbilateral-r1.7z",
+    "sha256": "28d1c3f9e45a487b414488bf02fc05931c94be6fa55b0d528ffb33f6991c2975",
+    "files": {
+      "zbilateral.dll": "vapoursynth/extra/isolated-zbilateral/zbilateral.dll"
+    }
+  },
+  "vsrepo/zboxblur": {
+    "url": "https://github.com/dnjulek/vapoursynth-zboxblur/releases/download/R3/vapoursynth-zboxblur-r3.7z",
+    "sha256": "6ede98dcf330c76fb128c48b48f7a338d8c37d0da21b2cf80482227cf4a68489",
+    "files": {
+      "zboxblur.dll": "vapoursynth/extra/isolated-zboxblur/zboxblur.dll"
+    }
+  },
+  "pypi/autocrop": {
+    "url": "https://files.pythonhosted.org/packages/05/63/24f29281afa845df6ac74b3fa14255c56195b370301dff1276c9afd56bea/vapoursynth_autocrop-2.0-py3-none-win_amd64.whl",
+    "sha256": "03d1e52760d5bf459eaf77885ae5987686b543437ecfb5f588a0b2c9c223e4a6",
+    "files": {
+      "vapoursynth_autocrop-2.0.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-autocrop/LICENSE",
+      "vapoursynth/plugins/autocrop.dll": "vapoursynth/extra/wheels-autocrop/autocrop.dll"
+    }
+  },
+  "pypi/bm3dvk": {
+    "url": "https://files.pythonhosted.org/packages/e1/45/1411f22194d88b3310a4ecbad5d679080518cf2d91966f7878a05a3d5d1e/vapoursynth_bm3dvk-1.0.0-py3-none-win_amd64.whl",
+    "sha256": "c9ff449e735a7592b704c640c99918df8d2c2740017bbab972d22e0720cc8cff",
+    "files": {
+      "vapoursynth_bm3dvk-1.0.0.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-bm3dvk/LICENSE",
+      "vapoursynth/plugins/bm3dvk.dll": "vapoursynth/extra/wheels-bm3dvk/bm3dvk.dll"
+    }
+  },
+  "pypi/chickendream": {
+    "url": "https://files.pythonhosted.org/packages/08/27/edaac266fce69df4acc1126609f3ee75215679c267fbf3597399f35bdaa1/vapoursynth_chickendream-2-py3-none-win_amd64.whl",
+    "sha256": "4ffae5a9da681d805d41c2a91a9e811cc2ebbcf8e359a47db264ba54114e542b",
+    "files": {
+      "vapoursynth/plugins/chickendream.dll": "vapoursynth/extra/wheels-chickendream/chickendream.dll"
+    }
+  },
+  "pypi/dctf": {
+    "url": "https://files.pythonhosted.org/packages/9c/27/bd839e7f1ff4f9c1a53062bb7f87ad9b40b4e091afbb100db8c3726f627f/vapoursynth_dctfilter-4.0-py3-none-win_amd64.whl",
+    "sha256": "37fc9c800ad48ac29a7b19a99e519f35343f0ce16def5fab3c8501ccadeec36d",
+    "files": {
+      "vapoursynth_dctfilter-4.0.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-dctf/LICENSE",
+      "vapoursynth/plugins/dctfilter.dll": "vapoursynth/extra/wheels-dctf/dctfilter.dll"
+    }
+  },
+  "pypi/decross": {
+    "url": "https://files.pythonhosted.org/packages/f3/57/0308bf1677e00155705ec55fcb06180f6792e6c1c9c6e826994a0902df58/vapoursynth_decross-3-py3-none-win_amd64.whl",
+    "sha256": "36226c8613c263a6ca5a98d70dbe5ecf34f383bc5deaf24415afb24a6d901921",
+    "files": {
+      "vapoursynth_decross-3.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-decross/LICENSE",
+      "vapoursynth/plugins/decross.dll": "vapoursynth/extra/wheels-decross/decross.dll"
+    }
+  },
+  "pypi/dedot": {
+    "url": "https://files.pythonhosted.org/packages/cd/1f/9dd3d68a2f7ac76b4f3f349a04e49e596b7dd1565dc29e77381c972b810e/vapoursynth_dedot-4.0-py3-none-win_amd64.whl",
+    "sha256": "a85330f71d47cde7b3381f0e141c2d764b195d9c9f8990c9feae9f068c5fb03b",
+    "files": {
+      "vapoursynth/plugins/dedot.dll": "vapoursynth/extra/wheels-dedot/dedot.dll"
+    }
+  },
+  "pypi/dotkill": {
+    "url": "https://files.pythonhosted.org/packages/8b/6c/61785800126669c46c067f27d001e7315e72550f80401b5bdbde0df0faef/vapoursynth_dotkill-4.0-py3-none-win_amd64.whl",
+    "sha256": "1d367651a252d0c70c5a539f8775d351e8e3e3d33a2cd1f4c1ce140a35edc3d3",
+    "files": {
+      "vapoursynth_dotkill-4.0.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-dotkill/LICENSE",
+      "vapoursynth/plugins/dotkill.dll": "vapoursynth/extra/wheels-dotkill/dotkill.dll"
+    }
+  },
+  "pypi/eedi3vk2": {
+    "url": "https://files.pythonhosted.org/packages/1c/2e/f958c8ef9f2df8069fcc9db9a56afcc9f1d663762e92744b52adba48a202/vapoursynth_eedi3vk2-1.0-py3-none-win_amd64.whl",
+    "sha256": "2f3108942a01c0be7a439554898a7aa162024c1567a71d25b9ac2843fd3fb06c",
+    "files": {
+      "vapoursynth/plugins/eedi3vk2.dll": "vapoursynth/extra/wheels-eedi3vk2/eedi3vk2.dll",
+      "vapoursynth_eedi3vk2-1.0.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-eedi3vk2/LICENSE"
+    }
+  },
+  "pypi/fb": {
+    "url": "https://files.pythonhosted.org/packages/e6/a2/bce68b5fb83ff0839f89fbcab869773cdd8ea77a92e6de2e131fb184e09a/vapoursynth_fillborders-5.0-py3-none-win_amd64.whl",
+    "sha256": "9fa7d4a7123f00814e516b44878b0d3aab7ab52c9899f103617380e48757ee3c",
+    "files": {
+      "vapoursynth_fillborders-5.0.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-fb/LICENSE",
+      "vapoursynth/plugins/fillborders.dll": "vapoursynth/extra/wheels-fb/fillborders.dll"
+    }
+  },
+  "pypi/interlace": {
+    "url": "https://files.pythonhosted.org/packages/0c/87/25ba2e8611ebcfa885466f6b523b55cd197bc5607afbdc84f1746179f574/vapoursynth_interlace-4-py3-none-win_amd64.whl",
+    "sha256": "046009f669504afba16e82e9f2b5aa6d62cddef7fe55517f84c4db3f14a871d8",
+    "files": {
+      "vapoursynth/plugins/interlace/interlace.avx2.dll": "vapoursynth/extra/wheels-interlace/interlace.avx2.dll",
+      "vapoursynth/plugins/interlace/interlace.avx512.dll": "vapoursynth/extra/wheels-interlace/interlace.avx512.dll",
+      "vapoursynth/plugins/interlace/interlace.dll": "vapoursynth/extra/wheels-interlace/interlace.dll",
+      "vapoursynth/plugins/interlace/interlace.zn4.dll": "vapoursynth/extra/wheels-interlace/interlace.zn4.dll",
+      "vapoursynth_interlace-4.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-interlace/LICENSE"
+    }
+  },
+  "pypi/iscombed": {
+    "url": "https://files.pythonhosted.org/packages/10/1f/b3ca885f447e92f3a5b3e0241b83c516392a7fa4cd1d65b5dedcc5f20cdf/vapoursynth_iscombed-2.1-py3-none-win_amd64.whl",
+    "sha256": "b8aa2fe8efbbd4dae4795435aeb96d9c5a6e73ced3935736193a431de395d930",
+    "files": {
+      "vapoursynth/plugins/iscombed.dll": "vapoursynth/extra/wheels-iscombed/iscombed.dll",
+      "vapoursynth_iscombed-2.1.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-iscombed/LICENSE"
+    }
+  },
+  "pypi/knlm": {
+    "url": "https://files.pythonhosted.org/packages/af/bd/1ca191f9f998a3adc1ade6c6642e722a16f0cd3dfba62cd3365cb485b470/vapoursynth_knlmeanscl-1.3-py3-none-win_amd64.whl",
+    "sha256": "6ba28e0c24240479f1c398a7a01b1dbc9b89a34aeb340399389f4d73df2b278b",
+    "files": {
+      "vapoursynth/plugins/KNLMeansCL.dll": "vapoursynth/extra/wheels-knlm/KNLMeansCL.dll",
+      "vapoursynth_knlmeanscl-1.3.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-knlm/LICENSE"
+    }
+  },
+  "pypi/knlmeansvk": {
+    "url": "https://files.pythonhosted.org/packages/d5/e2/ce99b53babb2b53d23d3648204f22c9a7050162e67c9f705f1a61bb70f15/vapoursynth_knlmeansvk-2.0-py3-none-win_amd64.whl",
+    "sha256": "b2e22310e511bb844949282f9d53ae101f0280e84b69c7bfa4a2635a66c11270",
+    "files": {
+      "vapoursynth_knlmeansvk-2.0.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-knlmeansvk/LICENSE",
+      "vapoursynth/plugins/knlmvulkan.dll": "vapoursynth/extra/wheels-knlmeansvk/knlmvulkan.dll"
+    }
+  },
+  "pypi/nnedi3vk": {
+    "url": "https://files.pythonhosted.org/packages/9f/1e/44c862fa8325aeaebe89e804ddc5c258840ccf163333c9b7b6a4b1eb6400/vapoursynth_nnedi3vk-1.0-py3-none-win_amd64.whl",
+    "sha256": "290c8845dead5b24a46db7f8d77ba1375359e578ca0ac177b94829895a063b30",
+    "files": {
+      "vapoursynth/plugins/nnedi3vk/nnedi3_weights.bin": "vapoursynth/extra/wheels-nnedi3vk/nnedi3_weights.bin",
+      "vapoursynth/plugins/nnedi3vk/nnedi3vk.dll": "vapoursynth/extra/wheels-nnedi3vk/nnedi3vk.dll",
+      "vapoursynth_nnedi3vk-1.0.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-nnedi3vk/LICENSE"
+    }
+  },
+  "pypi/oxidctf": {
+    "url": "https://files.pythonhosted.org/packages/c2/d6/e21054cb90fbd8d56032419a10f5a62b3710b3ed884187100bd7e26d1ffd/vapoursynth_oxidctf-0.1.0-py3-none-win_amd64.whl",
+    "sha256": "30b9a236bf550036a23e9f6bf31411adeb1737a7b5b018e74bf3715bb728b7b3",
+    "files": {
+      "vapoursynth/plugins/oxidctf/oxidctf.avx2.dll": "vapoursynth/extra/wheels-oxidctf/oxidctf.avx2.dll",
+      "vapoursynth/plugins/oxidctf/oxidctf.dll": "vapoursynth/extra/wheels-oxidctf/oxidctf.dll",
+      "vapoursynth/plugins/oxidctf/oxidctf.zn4.dll": "vapoursynth/extra/wheels-oxidctf/oxidctf.zn4.dll",
+      "vapoursynth_oxidctf-0.1.0.dist-info/licenses/LICENSE.txt": "vapoursynth/extra/wheels-oxidctf/LICENSE.txt"
+    }
+  },
+  "pypi/scenechange": {
+    "url": "https://files.pythonhosted.org/packages/aa/ba/9839783fd3c2f1ee82b98c96b6232c8e48eb4e085e69fa7ff666efeecdc2/vapoursynth_scenechange-0.5.1-py3-none-win_amd64.whl",
+    "sha256": "0a6733c1d501daf1efd89f8bfb2a9322473ab5995e87dcb76ec3bc66637889dc",
+    "files": {
+      "vapoursynth/plugins/scenechange.dll": "vapoursynth/extra/wheels-scenechange/scenechange.dll",
+      "vapoursynth/plugins/temporalsoften2.dll": "vapoursynth/extra/wheels-scenechange/temporalsoften2.dll",
+      "vapoursynth_scenechange-0.5.1.dist-info/licenses/LICENSE.txt": "vapoursynth/extra/wheels-scenechange/LICENSE.txt"
+    }
+  },
+  "pypi/scxvid": {
+    "url": "https://files.pythonhosted.org/packages/fb/d4/171716109d1792be750a04ba8878f4d9f90e8c4c5da940708afa27f541de/vapoursynth_scxvid-3.0-py3-none-win_amd64.whl",
+    "sha256": "f16612fd3dc1bc90980584be1dfc6fa3391f8e54c5a7b2978ee46165113fe212",
+    "files": {
+      "vapoursynth_scxvid-3.0.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-scxvid/LICENSE",
+      "vapoursynth/plugins/scxvid.dll": "vapoursynth/extra/wheels-scxvid/scxvid.dll"
+    }
+  },
+  "pypi/sneedif": {
+    "url": "https://files.pythonhosted.org/packages/73/3e/8d61fcd5b50938cec18b6743984ebb871be57fc81e0f343f9ab5799dfc8a/vapoursynth_sneedif-4.3-py3-none-win_amd64.whl",
+    "sha256": "86df0708848e255ea816d2955882a7f1165c797800e2f5635847fccd3a31b852",
+    "files": {
+      "vapoursynth/plugins/sneedif/libsneedif.dll": "vapoursynth/extra/wheels-sneedif/libsneedif.dll",
+      "vapoursynth/plugins/sneedif/nnedi3_weights.bin": "vapoursynth/extra/wheels-sneedif/nnedi3_weights.bin",
+      "vapoursynth_sneedif-4.3.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-sneedif/LICENSE",
+      "vapoursynth_sneedif-4.3.dist-info/licenses/SNEEDIF/half_float/LICENSE": "vapoursynth/extra/wheels-sneedif/LICENSE-half_float"
+    }
+  },
+  "pypi/tivtc": {
+    "url": "https://files.pythonhosted.org/packages/a9/71/5e4d79d9853533cfdd1cf6e267dcb94d5ee3017d827a42af6e967c60351d/vapoursynth_tivtc-4-py3-none-win_amd64.whl",
+    "sha256": "b8060f3ef2e55f88a2dd3050ef95de35182f5cc4710fcc67267e94c8e4dfa7cd",
+    "files": {
+      "vapoursynth_tivtc-4.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-tivtc/LICENSE",
+      "vapoursynth/plugins/tivtc.dll": "vapoursynth/extra/wheels-tivtc/tivtc.dll"
+    }
+  },
+  "pypi/vszipcl": {
+    "url": "https://files.pythonhosted.org/packages/c8/e4/0301a1250fb7e7b701da2fb0a528b2b02af7e09cc1d86ec9e304e34f569c/vapoursynth_vszipcl-1.2.0-py3-none-win_amd64.whl",
+    "sha256": "087b291b831536b6babec07033d744a0dc1b7a80094ef43539efc691a02f7366",
+    "files": {
+      "vapoursynth/plugins/vszipcl/vszipcl.dll": "vapoursynth/extra/wheels-vszipcl/vszipcl.dll",
+      "vapoursynth_vszipcl-1.2.0.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-vszipcl/LICENSE"
+    }
+  },
+  "pypi/vszipcu": {
+    "url": "https://files.pythonhosted.org/packages/06/27/8977bc201fe31508f7af00aa261132f73af32ad4cf8bb39d31dd92dd48a1/vapoursynth_vszipcu-1.2.0-py3-none-win_amd64.whl",
+    "sha256": "7c71247a8caf82883187b2560c690807cf2ea4a2db465f935cbd923ef21251fd",
+    "files": {
+      "vapoursynth/plugins/vszipcu/vszipcu.dll": "vapoursynth/extra/wheels-vszipcu/vszipcu.dll",
+      "vapoursynth_vszipcu-1.2.0.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-vszipcu/LICENSE"
+    }
+  },
+  "pypi/nvrtc": {
+    "url": "https://files.pythonhosted.org/packages/9c/ee/fe8d7ad2c5b1622f468679ac61f2d45e046c93e9c53db5a22e8049ce1a02/nvidia_cuda_nvrtc-13.5.79-py3-none-win_amd64.whl",
+    "sha256": "2c0103d6359b7e4cc772545e61cc0e0c7eb2cc5c20065bd6439293f20eea969f",
+    "files": {
+      "nvidia/cu13/bin/x86_64/nvrtc-builtins64_135.dll": "vapoursynth/extra/wheels-vszipcu/nvrtc-builtins64_135.dll",
+      "nvidia/cu13/bin/x86_64/nvrtc64_130_0.dll": "vapoursynth/extra/wheels-vszipcu/nvrtc64_130_0.dll",
+      "nvidia_cuda_nvrtc-13.5.79.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-vszipcu/LICENSE-NVRTC"
+    }
+  },
+  "pypi/zit": {
+    "url": "https://files.pythonhosted.org/packages/44/52/d2abac5ca6ac08d2cc0ad036eb154661eee617b233b50fe9cc7ecc12acbf/vapoursynth_zit-1.5.0-py3-none-win_amd64.whl",
+    "sha256": "c88d8fbb027ab80f6b5e5e194184e5e4b1cc498df5d901efadd1421e2598074e",
+    "files": {
+      "vapoursynth/plugins/zit.dll": "vapoursynth/extra/wheels-zit/zit.dll",
+      "vapoursynth_zit-1.5.0.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-zit/LICENSE"
+    }
+  },
+  "pypi/timecube": {
+    "url": "https://files.pythonhosted.org/packages/f7/c1/3b210e1a7bebaff00ce5b869839124c8f35590d56847580772fa52745ab3/vapoursynth_timecube-5.0-py3-none-win_amd64.whl",
+    "sha256": "dea7838a08c003d79f3780c380b0366ecd4b058d9c17ffbbce1f850f9e5b4134",
+    "files": {
+      "vapoursynth/plugins/timecube.dll": "vapoursynth/extra/wheels-timecube/timecube.dll"
+    }
+  },
+  "script/fvsfunc": {
+    "url": "https://raw.githubusercontent.com/Irrational-Encoding-Wizardry/fvsfunc/076dbde68227f6cca91304a447b2a02b0e95413e/fvsfunc.py",
+    "sha256": "1e7f3d9bf293b9bd771bf0886b7ba3f3bed07c1eda47d384ed61fd363a2b715c",
+    "files": {
+      "": "fvsfunc.py"
+    }
+  },
+  "script/kagefunc": {
+    "url": "https://raw.githubusercontent.com/Irrational-Encoding-Wizardry/kagefunc/96947a1bda5639a4e0b89202e964a15bc337521d/kagefunc.py",
+    "sha256": "b613ee3690f7b4f1aa0e6cf66d80633c59cb1b550b2f5d860ddfdc887f48f806",
+    "files": {
+      "": "kagefunc.py"
+    }
+  },
+  "script/lostfunc": {
+    "url": "https://raw.githubusercontent.com/theChaosCoder/lostfunc/v1/lostfunc.py",
+    "sha256": "f65c498ba125b6f15a82d3132cf566e2c9f843f18dbbbad4736379ea39dfca3e",
+    "files": {
+      "": "lostfunc.py"
+    }
+  },
+  "script/muvsfunc": {
+    "url": "https://raw.githubusercontent.com/WolframRhodium/muvsfunc/d278cd3a68250a4d9562c6ec2b401f1a76c324a3/muvsfunc.py",
+    "sha256": "9e40aa0993b34b22a83812b7d3c8c4be06a7594ff3a9b90fb6406cb15af1d8ac",
+    "files": {
+      "": "muvsfunc.py"
+    }
+  },
+  "script/xaa": {
+    "url": "https://raw.githubusercontent.com/dubhatervapoursynth/vapoursynth-xaa/v3/xaa.py",
+    "sha256": "ad05590ff8876bcdb016e31043a96c58a0eb39d93b9cced43a3987b0e930c6cc",
+    "files": {
+      "": "xaa.py"
+    }
+  },
+  "script/xvs": {
+    "url": "https://raw.githubusercontent.com/xyx98/my-vapoursynth-script/1e914b83c00c251294d73bb679a5fc326cb8c7f8/xvs.py",
+    "sha256": "c1089a66c187f4408b67e201d0aa6005a001d7d2c41448ce2082b2e5a4a24a0f",
+    "files": {
+      "": "xvs.py"
+    }
+  },
+  "pypi/dghdrtosdr": {
+    "url": "https://files.pythonhosted.org/packages/8e/e1/c319616d70206951b48f4e2eb6ba6d3ea051806e7df346e79faf32b4abc9/vapoursynth_dghdrtosdr-1.17.post1-py3-none-win_amd64.whl",
+    "sha256": "55d3e3b40690bbf8dde57f57bd96775eac6afa081eb2cb87b6e97b9923ea8851",
+    "files": {
+      "vapoursynth/plugins/DGHDRtoSDR.dll": "vapoursynth/extra/wheels-dghdrtosdr/DGHDRtoSDR.dll",
+      "vapoursynth_dghdrtosdr-1.17.post1.dist-info/licenses/build_payload/LICENSE.txt": "vapoursynth/extra/wheels-dghdrtosdr/LICENSE.txt"
+    }
+  },
+  "pypi/dfttest2": {
+    "url": "https://files.pythonhosted.org/packages/46/fb/d3f82eb02bf372890596156381c2b03bce17abe329508ad5231b34d18a8e/dfttest2-11.1.1-py3-none-any.whl",
+    "sha256": "e89f40a20a32ad439e7ecee5aa314f2b3c996695c8d2482eb450524b1fb1dcf2",
+    "files": {
+      "dfttest2/__init__.py": "dfttest2/__init__.py",
+      "dfttest2/backends.py": "dfttest2/backends.py",
+      "dfttest2/dfttest2.py": "dfttest2/dfttest2.py",
+      "dfttest2/helpers.py": "dfttest2/helpers.py",
+      "dfttest2-11.1.1.dist-info/licenses/vs-dfttest2/LICENSE": "dfttest2-11.1.1.dist-info/licenses/vs-dfttest2/LICENSE"
+    }
+  },
+  "pypi/dfttest2_cpu": {
+    "url": "https://files.pythonhosted.org/packages/a9/70/e1d8a086f3e3824200c295d0c54b5204a65a53e578c170dba140eec22079/vapoursynth_dfttest2_cpu-11.2.0-py3-none-win_amd64.whl",
+    "sha256": "8852ffbac9956e6aa1596d7a04c8c354a5a1729bd5499ebebb19cc91ff030b67",
+    "files": {
+      "vapoursynth/plugins/dfttest2_cpu.dll": "vapoursynth/extra/wheels-dfttest2_cpu/dfttest2_cpu.dll",
+      "vapoursynth_dfttest2_cpu-11.2.0.dist-info/licenses/vs-dfttest2/LICENSE": "vapoursynth/extra/wheels-dfttest2_cpu/LICENSE"
+    }
+  },
+  "pypi/zscene": {
+    "url": "https://files.pythonhosted.org/packages/fd/18/eb4a8db096c82ed3041ec2a7fa22ac7eef2b4f3fa8ac469c0252309a2f5b/vapoursynth_zscene-0.6.0-py3-none-win_amd64.whl",
+    "sha256": "5c71eedcca1e448e6f583fcca1f74662a86d19a72591a8f86f5db3887862d6ef",
+    "files": {
+      "vapoursynth/plugins/zscene/zscene.dll": "vapoursynth/extra/wheels-zscene/zscene.dll",
+      "vapoursynth/plugins/zscene/zscene.v3.dll": "vapoursynth/extra/wheels-zscene/zscene.v3.dll",
+      "vapoursynth/plugins/zscene/zscene.v4.dll": "vapoursynth/extra/wheels-zscene/zscene.v4.dll",
+      "vapoursynth_zscene-0.6.0.dist-info/licenses/LICENSE": "vapoursynth/extra/wheels-zscene/LICENSE"
+    }
+  }
+}

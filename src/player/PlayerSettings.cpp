@@ -4,6 +4,7 @@
 #include "player/PlayerWindow.h"
 #include "player/PlayerShortcuts.h"
 #include "ui/ShortcutTable.h"
+#include "ui/FfmpegVersionsPage.h"
 #include "ui/About.h"
 #include "ui/PageTheme.h"
 #include "player/PortableChart.h"
@@ -204,7 +205,7 @@ bool PlayerWindow::loadConfiguration(const QString &path) {
 }
 void PlayerWindow::showSettings() {
     QDialog dialog(this); dialog.setObjectName("playerSettings");dialog.setWindowTitle(tr("VS Player 设置 · %1").arg(VSR_VERSION));dialog.resize(880,620);
-    auto *outer=new QVBoxLayout(&dialog);auto *body=new QHBoxLayout;outer->addLayout(body,1);auto *categories=new QListWidget(&dialog);categories->addItems({tr("基本设置"),tr("主题设置"),tr("播放设置"),tr("性能设置"),tr("解码设置"),tr("渲染设置"),tr("缓存设置"),tr("文件关联"),tr("字幕设置"),tr("组件下载")});categories->setFixedWidth(145);body->addWidget(categories);
+    auto *outer=new QVBoxLayout(&dialog);auto *body=new QHBoxLayout;outer->addLayout(body,1);auto *categories=new QListWidget(&dialog);categories->addItems({tr("基本设置"),tr("主题设置"),tr("播放设置"),tr("性能设置"),tr("解码设置"),tr("渲染设置"),tr("缓存设置"),tr("文件关联"),tr("字幕设置"),tr("组件下载"),tr("FFmpeg 版本管理")});categories->setFixedWidth(145);body->addWidget(categories);
     categories->ensurePolished();int categoryWidth=145;for(int i=0;i<categories->count();++i)categoryWidth=qMax(categoryWidth,categories->fontMetrics().horizontalAdvance(categories->item(i)->text())+32);categories->setFixedWidth(categoryWidth);
     auto *stack=new QStackedWidget(&dialog);body->addWidget(stack,1);connect(categories,&QListWidget::currentRowChanged,stack,&QStackedWidget::setCurrentIndex);
     const auto page=[&] {auto *scroll=new QScrollArea(stack);scroll->setWidgetResizable(true);auto *widget=new QWidget(scroll);scroll->setWidget(widget);stack->addWidget(scroll);auto *form=new QFormLayout(widget);form->setVerticalSpacing(14);form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);return form;};
@@ -212,7 +213,7 @@ void PlayerWindow::showSettings() {
     auto *basic=page();auto *volume=new QSpinBox(&dialog);volume->setRange(0,200);volume->setSuffix(" %");volume->setValue(volume_->value());basic->addRow(tr("默认音量"),volume);
     auto *subtitles=new QCheckBox(tr("显示挂载字幕"),&dialog);subtitles->setChecked(subtitleVisible_);basic->addRow(subtitles);
     auto *thumbnails=new QCheckBox(tr("进度条悬停缩略图（独立单帧解码）"),&dialog);thumbnails->setObjectName("playerThumbnails");thumbnails->setChecked(settings_->value("playback/thumbnails",true).toBool());basic->addRow(thumbnails);
-    auto *configInfo=new QLabel(tr("所有设置自动保存在config/player.ini。\n可将全部设置导出为一个 INI，或载入已有配置。\nEnter / F11: 无边框全屏; Esc或者划出顶栏退出全屏。"),&dialog);configInfo->setWordWrap(true);basic->addRow(configInfo);
+    auto *configInfo=new QLabel(tr("播放器设置保存在 config/player.ini，FFmpeg 版本与用途保存在 config/ffmpeg.ini。\n可将全部设置导出为一个 INI，或载入已有配置。\nEnter / F11: 无边框全屏; Esc或者划出顶栏退出全屏。"),&dialog);configInfo->setWordWrap(true);basic->addRow(configInfo);
     auto *language=new QComboBox(&dialog);language->setObjectName("playerLanguage");language->addItem(tr("中文"),"zh_CN");language->addItem("English","en_US");language->setCurrentIndex(qMax(0,language->findData(settings_->value("basic/language","zh_CN"))));basic->addRow(tr("语言"),language);
     auto *autoplay=new QCheckBox(tr("打开文件自动播放；关闭则准备首帧并暂停"),&dialog);autoplay->setObjectName("playerAutoplay");autoplay->setChecked(settings_->value("basic/autoplay",true).toBool());basic->addRow(autoplay);
 #ifdef VSR_LITE_PLAYER
@@ -414,11 +415,11 @@ void PlayerWindow::showSettings() {
     core->setEnabled(false);audioCore->setEnabled(false);
     decodeInfo->setText(tr("3FP 原生解码与显示，支持 D3D11 硬解和 FFmpeg 软解。"));
     output->setItemText(0,tr("保持原生输出(默认)"));
+    delete categories->takeItem(9);
     interpolationHeading->hide();interpolationStages->hide();animeInfo->hide();
     resizeFirst->hide();resizeExplanation->hide();frames->hide();performance->labelForField(frames)->hide();
     limitInfo->setText(tr("原生解码器使用自身的有界缓冲队列。"));
     renderInfo->setText(tr("内置 Anime4K A CNN、AFast CNN、AFast 1X，各有普通和额外增强两档；1X 由第二上采样放大。"));
-    delete categories->takeItem(9);
 #endif
     auto *cache=page();auto *cacheMode=new QComboBox(&dialog);cacheMode->setObjectName("playerCacheMode");cacheMode->addItem(tr("软件目录(默认)"),"default");cacheMode->addItem(tr("自定义目录"),"custom");cacheMode->setCurrentIndex(settings_->value("cache/path").toString().isEmpty()?0:1);cache->addRow(tr("索引缓存位置"),cacheMode);
     auto *cachePath=new QLineEdit(playerCacheDirectory(*settings_),&dialog);cachePath->setObjectName("playerCachePath");cache->addRow(tr("存储路径"),cachePath);auto *browse=new QPushButton(tr("浏览…"),&dialog);cache->addRow(browse);connect(browse,&QPushButton::clicked,&dialog,[&]{const auto directory=QFileDialog::getExistingDirectory(&dialog,tr("选择索引缓存目录"),cachePath->text());if(!directory.isEmpty()){cachePath->setText(directory);cacheMode->setCurrentIndex(1);}});
@@ -461,6 +462,11 @@ void PlayerWindow::showSettings() {
     auto *aiRuntime=new QPushButton(tr("手动下载 llama.cpp 推理运行时…"),&dialog);subtitlePage->addRow(aiRuntime);connect(aiRuntime,&QPushButton::clicked,&dialog,[]{QDesktopServices::openUrl(QUrl("https://github.com/ggml-org/llama.cpp/releases"));});
     stack->addWidget(new ComponentDownloads(stack));
 #endif
+    auto *versions = new FfmpegVersionsPage(stack, true);
+    auto *versionsScroll = new QScrollArea(stack);
+    versionsScroll->setWidgetResizable(true);
+    versionsScroll->setWidget(versions);
+    stack->addWidget(versionsScroll);
     categories->addItem(tr("快捷键"));auto *shortcutForm=page();
     const auto availableShortcuts=[this] {
         std::unique_ptr<QMenu> menu(buildPlayerMenu(true));
@@ -557,13 +563,13 @@ void PlayerWindow::showSettings() {
 #endif
     };
     connect(apply,&QPushButton::clicked,&dialog,[&] {
-        if (!applyStandby()) return;
+        if (!applyStandby() || !versions->save()) return;
         storeStages();store();applySettings(true);language_->updateWidgets(&dialog);
         shortcuts->setActions(availableShortcuts());
     });
     connect(save,&QPushButton::clicked,&dialog,[&]{const auto file=QFileDialog::getSaveFileName(&dialog,tr("保存完整配置"),"vs-player.ini","INI (*.ini)");if(!file.isEmpty()){storeStages();store();if(!saveConfiguration(file))setError(tr("配置保存失败。"));}});
     connect(load,&QPushButton::clicked,&dialog,[&]{const auto file=QFileDialog::getOpenFileName(&dialog,tr("加载完整配置"),{},"INI (*.ini)");if(!file.isEmpty()){if(loadConfiguration(file))dialog.reject();else setError(tr("配置文件无效。"));}});
-    connect(ok,&QPushButton::clicked,&dialog,[&]{if (applyStandby()) dialog.accept();});connect(cancel,&QPushButton::clicked,&dialog,&QDialog::reject);
+    connect(ok,&QPushButton::clicked,&dialog,[&]{if (applyStandby() && versions->save()) dialog.accept();});connect(cancel,&QPushButton::clicked,&dialog,&QDialog::reject);
     language_->updateWidgets(&dialog);
     if(dialog.exec()==QDialog::Accepted){
 #ifndef VSR_LITE_PLAYER

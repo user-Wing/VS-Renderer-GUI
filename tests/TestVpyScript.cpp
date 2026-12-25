@@ -15,6 +15,123 @@ using namespace vsr;
 class TestVpyScript final : public QObject {
     Q_OBJECT
 private slots:
+    void extensionGraph()
+    {
+        if (!FilterCatalog::find("vs.vszipcl.Deband")) QSKIP("Requires staged extension catalog");
+        FilterGraph graph;
+        const int row = graph.add("vs.vszipcl.Deband");
+        QVERIFY(row >= 0);
+        QVERIFY(graph.setParameter(row, "radius", "12"));
+        QVERIFY(!graph.setParameter(row, "radius", "0);exit()"));
+        QVERIFY(graph.add("vs.havsfunc.LSFmod") >= 0);
+        const auto result = VpyScriptBuilder::build("input.mkv", SourceFilter::Ffms2, graph);
+        QVERIFY(result.errors.isEmpty());
+        QVERIFY(result.script.contains("core.std.LoadPlugin"));
+        QVERIFY(result.script.contains("\"radius\": 12"));
+        QVERIFY(result.script.indexOf("core.vszipcl.Deband") < result.script.indexOf("havsfunc.LSFmod(clip"));
+    }
+
+    void mergedPluginModes()
+    {
+        if (!FilterCatalog::find("vs.cas.CAS")) QSKIP("Requires staged extension catalog");
+        for (const auto &f : FilterCatalog::all()) {
+            QVERIFY(!f.category.startsWith("扩展"));
+            QSet<QString> ids;
+            for (const auto &p : f.parameters) {
+                QVERIFY2(!ids.contains(p.id), qPrintable(f.id + "." + p.id));
+                ids.insert(p.id);
+                if (p.type != ParameterType::Numbers) continue;
+                QVERIFY2(!p.samples.isEmpty(), qPrintable(f.id + "." + p.id));
+                for (const auto &sample : p.samples)
+                    QVERIFY2(p.acceptsNumbers(sample.section('|',0,0)), qPrintable(f.id + "." + p.id));
+            }
+            for (const auto &id : f.modes) {
+                auto *mode = FilterCatalog::find(id);
+                QVERIFY(mode);
+                QCOMPARE(mode->modes, f.modes);
+                QCOMPARE(mode->listed, id == f.modes.first());
+            }
+        }
+        QVERIFY(FilterCatalog::find("cas")->listed);
+        QVERIFY(!FilterCatalog::find("vs.cas.CAS")->listed);
+        FilterGraph graph;
+        const auto cas = graph.add("cas");
+        const auto script = [&] { return VpyScriptBuilder::build("input.mkv", SourceFilter::Ffms2, graph).script; };
+        QVERIFY(script().contains("core.cas.CAS(clip, sharpness=0.5)"));
+        QVERIFY(graph.setParameter(cas, "planes", "0,2"));
+        QVERIFY(graph.setParameter(cas, "opt", "1"));
+        QVERIFY(script().contains("core.cas.CAS(clip, sharpness=0.5, **{\"planes\": [0, 2], \"opt\": 1})"));
+        const int row = graph.add("deband");
+        const auto instance = graph.at(row)->instanceId;
+        QVERIFY(graph.setMode(row, "vs.vszipcl.Deband"));
+        QVERIFY(graph.setParameter(row, "radius", "14"));
+        QVERIFY(graph.setMode(row, "vs.vszipcu.Deband"));
+        QCOMPARE(graph.at(row)->instanceId, instance);
+        QCOMPARE(graph.at(row)->parameters.value("radius").toString(), "14");
+        QVERIFY(!graph.setMode(row, "cas"));
+        QVERIFY(script().contains("core.vszipcu.Deband("));
+        QVERIFY(graph.setMode(row, "deband"));
+        QVERIFY(!graph.at(row)->parameters.contains("device_id"));
+    }
+
+    void extensionNumbers()
+    {
+        ParameterDefinition p;
+        p.choices = {"float[]","required"};
+        QVERIFY(p.acceptsNumbers("0.5, 1, -2"));
+        QVERIFY(!p.acceptsNumbers("0,"));
+        QVERIFY(!p.acceptsNumbers("nan"));
+        QVERIFY(!p.acceptsNumbers(""));
+        p.choices = {"int"};
+        QVERIFY(p.acceptsNumbers(""));
+        QVERIFY(!p.acceptsNumbers("1,2"));
+        QVERIFY(!p.acceptsNumbers("1.5"));
+        QVERIFY(!p.acceptsNumbers("1+2"));
+    }
+
+    void basicAndDebandTools()
+    {
+        for (auto id : {"orient", "borders", "reverse", "select_every", "freeze", "edit_frame", "loop",
+                        "field_order", "fields", "bob", "sar", "levels", "binarize", "invert", "gray",
+                        "morphology", "edges", "box_blur", "convolution", "frame_info", "plane_stats", "scene_detect",
+                        "deband", "neo_f3kdb", "xclean_deband", "placebo_deband", "nrdb", "jet_deband", "deband_mask", "cambi"}) {
+            FilterGraph graph;
+            QVERIFY2(graph.add(id) >= 0, id);
+            const auto result = VpyScriptBuilder::build("input.mkv", SourceFilter::Ffms2, graph);
+            QVERIFY2(result.errors.isEmpty(), id);
+            QVERIFY2(result.script.contains("clip = core.") || result.script.contains("clip = NRDB.") ||
+                     result.script.contains("clip = vsdeband."), id);
+        }
+        FilterGraph graph;
+        const auto row = graph.add("resize");
+        QVERIFY(graph.setParameter(row, "kernel", "Lanczos"));
+        QVERIFY(graph.setParameter(row, "gpu_resize", true));
+        const auto result = VpyScriptBuilder::build("input.mkv", SourceFilter::Ffms2, graph);
+        QVERIFY(result.script.contains("GPUDownload(core.resize.Lanczos(core.std.GPUUpload(clip)"));
+        QVERIFY(result.script.contains("filter_param_a=3"));
+    }
+
+    void colorRangeModes()
+    {
+        FilterGraph graph;
+        const auto row = graph.add("color_range");
+        QVERIFY(row >= 0);
+        const auto script = [&] { return VpyScriptBuilder::build("input.mkv", SourceFilter::Ffms2, graph).script; };
+        QVERIFY(script().contains("range_s='full'"));
+        QVERIFY(graph.setParameter(row, "input", "PC"));
+        QVERIFY(graph.setParameter(row, "output", "TV"));
+        QVERIFY(graph.setParameter(row, "dither", "误差扩散"));
+        QVERIFY(script().contains("_Range=vs.RANGE_FULL"));
+        QVERIFY(script().contains("range_s='limited', dither_type='error_diffusion'"));
+        QVERIFY(graph.setParameter(row, "mapping", "硬限幅"));
+        QVERIFY(script().contains("core.std.Limiter"));
+        QVERIFY(!script().contains("dither_type="));
+        QVERIFY(graph.setParameter(row, "mapping", "仅改标记"));
+        QVERIFY(script().contains("core.std.SetFrameProps(clip, _Range=vs.RANGE_LIMITED)"));
+        QVERIFY(!script().contains("core.std.Limiter"));
+        QVERIFY(!script().contains("_Range=vs.RANGE_FULL"));
+    }
+
     void cubeProfileFromHeaderAndManualOverride()
     {
         QTemporaryDir temp;

@@ -438,7 +438,7 @@ bool ExportWindow::addJob(const QString &command, const QString &output, const Q
     if(!file.commit())return fail(QStringLiteral("冻结脚本提交失败。"));
     job->plan = ExportPipeline::buildPlan(command, source, output, file.fileName(), QCoreApplication::applicationDirPath(),
         vsr::rendererSettings().value("export/ffmpegExecutable").toString(),
-        pathKey(source) == pathKey(currentSource_) ? sourceStreams_ : QJsonArray{});
+        pathKey(source) == pathKey(currentSource_) ? sourceStreams_ : QJsonArray{}, script);
     job->plan.timeGroup = timeGroup;
     if (!job->plan.error.isEmpty()) return fail(job->plan.error);
     for (const auto &input : compositionSources_)

@@ -25,6 +25,7 @@ public:
     bool applyPreviewCircle(QPoint center, int radius);
 
 signals:
+    void modeChanged(const QString &instance, const QString &id);
     void parameterChanged(const QString &parameterId, const QVariant &value);
 
 protected:

@@ -67,9 +67,85 @@ QString preserveDoubleHeightAspect(const QVariantMap &p)
         : QString();
 }
 
+QString pluginArguments(const FilterNode &node, const FilterDefinition &filter, int first)
+{
+    const auto quote = VpyScriptBuilder::pythonString;
+    QStringList args;
+    for (int i = first; i < filter.parameters.size(); ++i) {
+        const auto &parameter = filter.parameters[i];
+        const auto value = node.parameters.value(parameter.id, parameter.defaultValue).toString();
+        if (value.isEmpty()) continue;
+        QString literal;
+        if (parameter.type == ParameterType::Choice) {
+            if (value == "插件默认") continue;
+            literal = value == "原始画面" ? "src" : value == "当前亮度" ? "core.std.ShufflePlanes(clip, 0, vs.GRAY)" : "clip";
+        } else if (parameter.type == ParameterType::Numbers) {
+            if (parameter.choices.first() == "bool") {
+                args << quote(parameter.id) + ": " + (value.toInt() ? "True" : "False");
+                continue;
+            }
+            QStringList numbers;
+            for (const auto &entry : value.split(','))
+                numbers.append(parameter.choices.first().startsWith("int") ? QString::number(entry.toInt()) : QString::number(entry.toDouble(), 'g', 12));
+            literal = parameter.choices.first().endsWith("[]") ? "[" + numbers.join(", ") + "]" : numbers.first();
+        } else {
+            literal = quote(value);
+        }
+        args << quote(parameter.id) + ": " + literal;
+    }
+    return args.join(", ");
+}
+
+QString extensionScript(const FilterNode &node)
+{
+    const auto &filter = *FilterCatalog::find(node.definitionId);
+    const auto ns = filter.pluginNamespace;
+    const auto fn = filter.id.section('.', 2);
+    const auto quote = VpyScriptBuilder::pythonString;
+    QStringList code;
+    if (filter.scriptFunction) code << "import " + ns;
+    if (!filter.pluginFile.isEmpty()) {
+        const auto test = ns == "avs" ? "hasattr(core.avs, " + quote(fn) + ")" : "hasattr(core, " + quote(ns) + ")";
+        code << "if not " + test + ":"
+             << "    core." + (ns == "avs" ? QString("avs") : QString("std")) +
+                ".LoadPlugin(os.path.join(os.path.dirname(vs.__file__), 'extra', " + quote(filter.pluginFile) + "))";
+    }
+    const auto call = (filter.scriptFunction ? QString() : QString("core.")) + ns + "." + fn;
+    code << "_args = {" + pluginArguments(node, filter, 0) + "}";
+    if (!filter.inputFormat.isEmpty()) {
+        code << "_target = getattr(vs, " + quote(filter.inputFormat) + ")"
+             << "def _convert(c):"
+             << "    if c.format.id == _target: return c"
+             << "    dst = core.get_video_format(_target).color_family"
+             << "    matrix = {'matrix_in_s':'709'} if c.format.color_family == vs.YUV and dst == vs.RGB else {}"
+             << "    if c.format.color_family == vs.RGB and dst != vs.RGB: matrix['matrix_s'] = '709'"
+             << "    return core.resize.Bicubic(c, format=_target, **matrix)"
+             << "clip = _convert(clip)"
+             << "_args = {k: _convert(v) if isinstance(v, vs.VideoNode) else v for k,v in _args.items()}";
+    }
+    if (ns == "dfttest2_cpu")
+        code << "import dfttest2" << "clip = dfttest2.DFTTest2(clip, backend=dfttest2.Backend.CPU(), **_args)";
+    else
+        code << "clip = " + call + "(clip, **_args)";
+    if (ns == "avs") {
+        code.insert(code.size() - 1, "_original = clip");
+        code << "clip = core.std.CopyFrameProps(clip, _original)";
+    }
+    return code.join('\n');
+}
+
 QString emitNode(const FilterNode &node, bool gpu = true)
 {
     const auto &p = node.parameters;
+    if (node.definitionId.startsWith("vs.")) return extensionScript(node);
+    const auto fallback = [&p](const QString &key, const QString &text) {
+        return p.value(key).toString().isEmpty() ? text : QString();
+    };
+    QString extra;
+    if (const auto *filter = FilterCatalog::find(node.definitionId); filter && filter->firstExtra >= 0) {
+        const auto options = pluginArguments(node, *filter, filter->firstExtra);
+        if (!options.isEmpty()) extra = ", **{" + options + "}";
+    }
     if (node.definitionId == "trim")
         return QString("clip = core.std.Trim(clip, first=%1, last=%2)").arg(number(p, "first"), number(p, "last"));
     if (node.definitionId == "crop" && p.value("cropBox").toList().size() == 4) {
@@ -80,6 +156,47 @@ QString emitNode(const FilterNode &node, bool gpu = true)
     if (node.definitionId == "crop")
         return QString("clip = core.std.Crop(clip, left=%1, right=%2, top=%3, bottom=%4)")
             .arg(number(p, "left"), number(p, "right"), number(p, "top"), number(p, "bottom"));
+    const auto &id = node.definitionId;
+    const auto mode = p.value("mode").toString();
+    if (id == "orient" || id == "morphology")
+        return QString("clip = core.std.%1(clip)").arg(mode);
+    if (id == "borders")
+        return QString("clip = core.std.AddBorders(clip, left=%1, right=%2, top=%3, bottom=%4)")
+            .arg(number(p, "left"), number(p, "right"), number(p, "top"), number(p, "bottom"));
+    if (id == "reverse") return "clip = core.std.Reverse(clip)";
+    if (id == "select_every")
+        return QString("clip = core.std.SelectEvery(clip, cycle=%1, offsets=%2, modify_duration=%3)")
+            .arg(number(p, "cycle"), number(p, "offset"), booleanValue(p, "adjust"));
+    if (id == "freeze")
+        return QString("clip = core.std.FreezeFrames(clip, first=%1, last=%2, replacement=%3)")
+            .arg(number(p, "first"), number(p, "last"), number(p, "frame"));
+    if (id == "edit_frame") return QString("clip = core.std.%1(clip, frames=%2)").arg(mode, number(p, "frame"));
+    if (id == "loop") return QString("clip = core.std.Loop(clip, times=%1)").arg(number(p, "times"));
+    if (id == "sar")
+        return QString("clip = core.std.SetFrameProps(clip, _SARNum=%1, _SARDen=%2)").arg(number(p, "num"), number(p, "den"));
+    if (id == "field_order")
+        return QString("clip = core.std.SetFieldBased(clip, value=%1)").arg(p.value("order") == "上场优先" ? 2 : p.value("order") == "下场优先" ? 1 : 0);
+    if (id == "fields") return QString("clip = core.std.%1(clip, tff=%2)").arg(mode, booleanValue(p, "tff"));
+    if (id == "bob")
+        return QString("clip = core.resize.Bob(clip, filter='%1', tff=%2)").arg(p.value("kernel").toString().toLower(), booleanValue(p, "tff"));
+    if (id == "levels")
+        return QString("_unit = (1 if clip.format.sample_type == vs.FLOAT else (1 << clip.format.bits_per_sample) - 1) / 255\n"
+                       "clip = core.std.Levels(clip, min_in=%1*_unit, max_in=%2*_unit, gamma=%3, min_out=%4*_unit, max_out=%5*_unit, planes=0 if clip.format.color_family == vs.YUV else None)")
+            .arg(number(p, "low"), number(p, "high"), realNumber(p, "gamma"), number(p, "out_low"), number(p, "out_high"));
+    if (id == "gray")
+        return "if clip.format.color_family == vs.RGB:\n    clip = core.resize.Point(clip, format=clip.format.replace(color_family=vs.GRAY).id, matrix_s='709')\n"
+               "else:\n    clip = core.std.ShufflePlanes(clip, 0, vs.GRAY)";
+    if (id == "invert") return "clip = core.std.Invert(clip)";
+    if (id == "binarize") return "clip = core.std.Binarize(clip)";
+    if (id == "edges") return QString("clip = core.std.%1(clip, scale=%2)").arg(mode, realNumber(p, "scale"));
+    if (id == "box_blur")
+        return QString("clip = core.std.BoxBlur(clip, hradius=%1, vradius=%1, hpasses=%2, vpasses=%2)").arg(number(p, "radius"), number(p, "passes"));
+    if (id == "convolution")
+        return QString("clip = core.std.Convolution(clip, matrix=[%1])").arg(
+            mode == "锐化" ? "0,-1,0,-1,5,-1,0,-1,0" : mode == "均值" ? "1,1,1,1,1,1,1,1,1" : "1,2,1,2,4,2,1,2,1");
+    if (id == "plane_stats") return "clip = core.std.PlaneStats(clip)";
+    if (id == "scene_detect") return QString("clip = core.misc.SCDetect(clip, threshold=%1)").arg(realNumber(p, "threshold"));
+    if (id == "frame_info") return QString("clip = core.text.%1(clip)").arg(mode);
     if (node.definitionId == "transpose")
         return QStringLiteral("clip = core.std.Transpose(clip)");
     if (node.definitionId == "assume_fps")
@@ -87,14 +204,16 @@ QString emitNode(const FilterNode &node, bool gpu = true)
             .arg(number(p, "fpsnum"), number(p, "fpsden"));
     if (node.definitionId == "depth") {
         const int dmode = p.value("dmode_ordered").toBool() ? 1 : 3;
-        return QString("clip = core.fmtc.bitdepth(clip, bits=%1, dmode=%2)")
+        return QString("clip = core.fmtc.bitdepth(clip, bits=%1, dmode=%2" + extra + ")")
             .arg(p.value("bits").toString()).arg(dmode);
     }
     if (node.definitionId == "resize") {
         const QString kernel = p.value("kernel").toString();
-        const QString suffix = kernel == "Lanczos" ? QString(", taps=%1").arg(number(p, "taps")) : QString();
-        return QString("clip = core.resize.%1(clip, width=%2, height=%3%4)")
-            .arg(kernel, number(p, "width"), number(p, "height"), suffix);
+        const QString suffix = kernel == "Lanczos" ? QString(", filter_param_a=%1").arg(number(p, "taps")) : QString();
+        const bool useGpu = p.value("gpu_resize").toBool();
+        const auto resized = QString("core.resize.%1(%2, width=%3, height=%4%5)")
+            .arg(kernel, useGpu ? "core.std.GPUUpload(clip)" : "clip", number(p, "width"), number(p, "height"), suffix);
+        return useGpu ? "clip = core.std.GPUDownload(" + resized + ")" : "clip = " + resized;
     }
     if(node.definitionId=="ncnn_still")return QString("clip = _vsr_ncnn(clip, globals().get('_vsr_directory', %1), %2, %3)").arg(VpyScriptBuilder::pythonString(QCoreApplication::applicationDirPath()),VpyScriptBuilder::pythonString(p.value("model").toString()),number(p,"gpu"));
     if (FilterCatalog::isShader(node.definitionId)) {
@@ -146,29 +265,64 @@ QString emitNode(const FilterNode &node, bool gpu = true)
     if (node.definitionId == "qtgmc" || node.definitionId == "smdegrain") {
         const auto prepare=QStringLiteral("import havsfunc as haf\nclip = core.resize.Point(clip, format=vs.YUV444P16, **({'matrix': _vsr_matrix(clip)} if clip.format.color_family == vs.RGB else {}))\n");
         if(node.definitionId=="qtgmc")return prepare+QString("clip = core.std.SetFrameProps(clip, _FieldBased=%1)\nclip = haf.QTGMC(clip, Preset=%2, TFF=%3, FPSDivisor=%4)").arg(p.value("tff").toBool()?2:1).arg(VpyScriptBuilder::pythonString(p.value("preset").toString()),booleanValue(p,"tff")).arg(p.value("half_rate").toBool()?2:1);
-        return prepare+QString("clip = haf.SMDegrain(clip, tr=%1, thSAD=%2, chroma=%3)").arg(number(p,"radius"),number(p,"threshold"),booleanValue(p,"chroma"));
+        return prepare+QString("clip = haf.SMDegrain(clip, tr=%1, thSAD=%2, chroma=%3" + extra + ")").arg(number(p,"radius"),number(p,"threshold"),booleanValue(p,"chroma"));
     }
     if(node.definitionId=="bm3d")return QString("clip = core.resize.Point(clip, format=vs.YUV444P16, **({'matrix': _vsr_matrix(clip)} if clip.format.color_family == vs.RGB else {}))\n_bm3d_source = clip\nclip = core.bm3d.Basic(clip, sigma=[%1]*3, profile=%2)\n%3").arg(realNumber(p,"sigma"),VpyScriptBuilder::pythonString(p.value("profile").toString()),p.value("refine").toBool()?QString("clip = core.bm3d.Final(_bm3d_source, ref=clip, sigma=[%1]*3, profile=%2)").arg(realNumber(p,"sigma"),VpyScriptBuilder::pythonString(p.value("profile").toString())):QString());
-    if(node.definitionId=="fft3d")return QString("clip = core.fft3dfilter.FFT3DFilter(clip, sigma=%1, bt=%2)").arg(realNumber(p,"sigma"),number(p,"temporal"));
+    if(node.definitionId=="fft3d")return QString("clip = core.fft3dfilter.FFT3DFilter(clip, sigma=%1, bt=%2" + extra + ")").arg(realNumber(p,"sigma"),number(p,"temporal"));
     if (node.definitionId == "remove_grain")
         return QString("clip = core.rgvs.RemoveGrain(clip, mode=%1)").arg(number(p, "mode"));
     if (node.definitionId == "bilateral")
-        return QString("clip = core.vszip.Bilateral(clip, sigmaS=%1, sigmaR=%2)")
+        return QString("clip = core.vszip.Bilateral(clip, sigmaS=%1, sigmaR=%2" + extra + ")")
             .arg(realNumber(p, "sigmaS"), realNumber(p, "sigmaR"));
     if (node.definitionId == "nlmeans")
-        return QString("clip = core.nlm_ispc.NLMeans(clip, d=%1, wmode=%2, h=%3)")
+        return QString("clip = core.nlm_ispc.NLMeans(clip, d=%1, wmode=%2, h=%3" + extra + ")")
             .arg(number(p, "d"), number(p, "wmode"), number(p, "h"));
     if (node.definitionId == "ttempsmooth")
-        return QString("clip = core.zsmooth.TTempSmooth(clip, maxr=%1, thresh=[%2, %3, %3], mdiff=[%4, %5, %5], strength=%6, scthresh=0.0, fp=%7)")
+        return QString("clip = core.zsmooth.TTempSmooth(clip, maxr=%1, thresh=[%2, %3, %3], mdiff=[%4, %5, %5], strength=%6, " + fallback("scthresh", "scthresh=0.0, ") + "fp=%7" + extra + ")")
             .arg(number(p, "maxr"), number(p, "thresh_y"), number(p, "thresh_c"), number(p, "mdiff_y"),
                  number(p, "mdiff_c"), number(p, "strength"), booleanValue(p, "fp"));
+    if (id == "neo_f3kdb" || id == "xclean_deband") {
+        QString options;
+        if (id == "xclean_deband") {
+            const bool chroma = p.value("chroma").toBool();
+            options = QString("range=16, preset='%1', grainy=max(clip.height, clip.width//4*3)//15, grainc=%2")
+                .arg(chroma ? "high" : "luma", chroma ? "max(clip.height, clip.width//4*3)//16" : "0");
+        } else {
+            options = QString("range=%1, y=%2, cb=%3, cr=%3, grainy=%4, grainc=%4, sample_mode=%5, dynamic_grain=%6")
+                .arg(number(p, "range"), number(p, "y"), number(p, "c"), number(p, "grain"), number(p, "sample"), booleanValue(p, "dynamic"));
+        }
+        return QString("if not hasattr(core.avs, 'neo_f3kdb'):\n"
+                       "    core.avs.LoadPlugin(os.path.join(os.path.dirname(vs.__file__), 'avs', 'neo-f3kdb.dll'))\n"
+                       "_db = core.avs.neo_f3kdb(clip, %1)\nclip = core.std.CopyFrameProps(_db, clip)").arg(options);
+    }
+    if (id == "placebo_deband") {
+        const bool jet = p.value("jet").toBool();
+        return QString("_fmt = clip.format\n"
+                       "if _fmt.bits_per_sample not in (8, 16, 32):\n    clip = core.resize.Point(clip, format=_fmt.replace(bits_per_sample=16).id)\n"
+                       "%1(clip, iterations=%2, %3=%4, radius=%5, grain=%6" + (jet ? QString() : extra) + ")\n"
+                       "if clip.format.id != _fmt.id:\n    clip = core.resize.Point(clip, format=_fmt.id, dither_type='error_diffusion')")
+            .arg(jet ? "import vsdeband\nclip = vsdeband.placebo_deband" : "clip = core.placebo.Deband",
+                 number(p, "iterations"), jet ? "thr" : "threshold", realNumber(p, "threshold"), realNumber(p, "radius"), realNumber(p, "grain"));
+    }
+    if (id == "nrdb")
+        return QString("import NRDB\nclip = NRDB.NRDB(clip, nr='core.fft3dfilter.FFT3DFilter({clip}, sigma=%1, planes=0, bt=1)', "
+                       "deband='core.vszip.Deband({clip}, range=%2, thr=[%3/255,0,0], grain=0)')")
+            .arg(realNumber(p, "sigma"), number(p, "range"), number(p, "y"));
+    if (id == "jet_deband")
+        return QString("import vsdeband\nclip = vsdeband.%1(clip, radius=%2, thr=%3)").arg(mode, number(p, "range"), number(p, "threshold"));
+    if (id == "deband_mask")
+        return QString("import vsdeband\nclip = vsdeband.deband_detail_mask(clip, sigma=%1)").arg(realNumber(p, "sigma"));
+    if (id == "cambi")
+        return QString("_score = core.cambi.Cambi(core.resize.Point(clip, format=vs.YUV420P10, **({'matrix_s':'709'} if clip.format.color_family == vs.RGB else {})))\n"
+                       "clip = core.std.CopyFrameProps(clip, _score, props=['CAMBI'])%1")
+            .arg(p.value("show").toBool() ? "\nclip = core.text.FrameProps(clip, props=['CAMBI'])" : "");
     if (node.definitionId == "deband")
-        return QString("clip = core.vszip.Deband(clip, range=%1, thr=[%2 / 255.0, %3 / 255.0, %4 / 255.0], grain=[%5 / 255.0, %6 / 255.0])\n"
+        return QString("clip = core.vszip.Deband(clip, range=%1, thr=[%2 / 255.0, %3 / 255.0, %4 / 255.0], grain=[%5 / 255.0, %6 / 255.0]" + extra + ")\n"
                        "clip = core.fmtc.bitdepth(clip, bits=%7, dmode=3)")
             .arg(number(p, "range"), number(p, "y"), number(p, "cb"), number(p, "cr"),
                  number(p, "grainy"), number(p, "grainc"), p.value("output_depth").toString());
     if (node.definitionId == "deblock")
-        return QString("clip = core.deblock.Deblock(clip, quant=%1, aoffset=%2, boffset=%3)")
+        return QString("clip = core.deblock.Deblock(clip, quant=%1, aoffset=%2, boffset=%3" + extra + ")")
             .arg(number(p, "quant"), number(p, "aoffset"), number(p, "boffset"));
     if (node.definitionId == "dering")
         return QString("_blur = core.std.Convolution(clip, matrix=[1,2,1,2,4,2,1,2,1])\n"
@@ -204,41 +358,41 @@ QString emitNode(const FilterNode &node, bool gpu = true)
                  detail ? QStringLiteral("[clip, _blur, _wide]") : QStringLiteral("[clip, _blur]"));
     }
     if (node.definitionId == "cas")
-        return QString("clip = core.cas.CAS(clip, sharpness=%1)").arg(realNumber(p, "sharpness"));
+        return QString("clip = core.cas.CAS(clip, sharpness=%1" + extra + ")").arg(realNumber(p, "sharpness"));
     if (node.definitionId == "znedi3")
-        return QString("clip = core.znedi3.nnedi3(clip, field=%1, dh=%2, nsize=%3, nns=%4, qual=%5, pscrn=%6)%7")
+        return QString("clip = core.znedi3.nnedi3(clip, field=%1, dh=%2, nsize=%3, nns=%4, qual=%5, pscrn=%6" + extra + ")%7")
             .arg(interpolationField(p), interpolationDoubleHeight(p), choiceNumber(p, "nsize"),
                  choiceNumber(p, "nns"), choiceNumber(p, "qual"), choiceNumber(p, "pscrn"),
                  preserveDoubleHeightAspect(p));
     if (node.definitionId == "eedi3")
-        return QString("clip = core.eedi3m.EEDI3(clip, field=%1, dh=%2, alpha=%3, beta=%4, gamma=%5, nrad=%6, mdis=%7)%8")
+        return QString("clip = core.eedi3m.EEDI3(clip, field=%1, dh=%2, alpha=%3, beta=%4, gamma=%5, nrad=%6, mdis=%7" + extra + ")%8")
             .arg(interpolationField(p), interpolationDoubleHeight(p), realNumber(p, "alpha"), realNumber(p, "beta"),
                  realNumber(p, "gamma"), number(p, "nrad"), number(p, "mdis"), preserveDoubleHeightAspect(p));
     if (node.definitionId == "sangnom")
-        return QString("clip = core.sangnom.SangNom(clip, order=%1, dh=%2, aa=[%3, %4, %4])%5")
+        return QString("clip = core.sangnom.SangNom(clip, order=%1, dh=%2, aa=[%3, %4, %4]" + extra + ")%5")
             .arg(choiceNumber(p, "order"), booleanValue(p, "dh"), number(p, "aa_y"), number(p, "aa_c"),
                  p.value("dh").toBool()
                     ? QStringLiteral("\nclip = core.resize.Spline36(clip, width=clip.width * 2, height=clip.height)")
                     : QString());
     if (node.definitionId == "bwdif")
-        return QString("clip = core.bwdif.Bwdif(clip, field=%1)").arg(choiceNumber(p, "field"));
+        return QString("clip = core.bwdif.Bwdif(clip, field=%1" + extra + ")").arg(choiceNumber(p, "field"));
     if (node.definitionId == "vivtc")
         return QString("clip = core.vivtc.VFM(clip, order=%1, field=2, mode=%2, mchroma=%3, cthresh=%4, mi=%5)\n"
                        "clip = core.vivtc.VDecimate(clip, cycle=%6, dupthresh=%7)")
             .arg(choiceNumber(p, "order"), choiceNumber(p, "mode"), booleanValue(p, "mchroma"),
                  number(p, "cthresh"), number(p, "mi"), number(p, "cycle"), realNumber(p, "dupthresh"));
     if (node.definitionId == "temporal_median")
-        return QString("clip = core.zsmooth.TemporalMedian(clip, radius=%1, scenechange=True)").arg(number(p,"radius"));
+        return QString("clip = core.zsmooth.TemporalMedian(clip, radius=%1" + fallback("scenechange", ", scenechange=True") + extra + ")").arg(number(p,"radius"));
     if (node.definitionId == "flux_t")
-        return QString("clip = core.zsmooth.FluxSmoothT(clip, temporal_threshold=[%1], scalep=True)").arg(realNumber(p,"threshold"));
+        return QString("clip = core.zsmooth.FluxSmoothT(clip, temporal_threshold=[%1]" + fallback("scalep", ", scalep=True") + extra + ")").arg(realNumber(p,"threshold"));
     if (node.definitionId == "flux_st")
-        return QString("clip = core.zsmooth.FluxSmoothST(clip, temporal_threshold=[%1], spatial_threshold=[%2], scalep=True)").arg(realNumber(p,"temporal"),realNumber(p,"spatial"));
+        return QString("clip = core.zsmooth.FluxSmoothST(clip, temporal_threshold=[%1], spatial_threshold=[%2]" + fallback("scalep", ", scalep=True") + extra + ")").arg(realNumber(p,"temporal"),realNumber(p,"spatial"));
     if (node.definitionId == "smart_median")
-        return QString("clip = core.zsmooth.SmartMedian(clip, radius=[%1], threshold=[%2], scalep=True)").arg(number(p,"radius"),realNumber(p,"threshold"));
+        return QString("clip = core.zsmooth.SmartMedian(clip, radius=[%1], threshold=[%2]" + fallback("scalep", ", scalep=True") + extra + ")").arg(number(p,"radius"),realNumber(p,"threshold"));
     if (node.definitionId == "iq_mean")
-        return QString("clip = core.zsmooth.InterQuartileMean(clip, radius=[%1])").arg(number(p,"radius"));
+        return QString("clip = core.zsmooth.InterQuartileMean(clip, radius=[%1]" + extra + ")").arg(number(p,"radius"));
     if (node.definitionId == "degrain_median")
-        return QString("clip = core.zsmooth.DegrainMedian(clip, limit=[%1], mode=[%2], scalep=True)").arg(realNumber(p,"limit"),number(p,"mode"));
+        return QString("clip = core.zsmooth.DegrainMedian(clip, limit=[%1], mode=[%2]" + fallback("scalep", ", scalep=True") + extra + ")").arg(realNumber(p,"limit"),number(p,"mode"));
     if (node.definitionId == "cnr4")
         return QString("clip = core.zsmooth.Cnr4(clip, radius=%1, str=[0,%2,%2])").arg(number(p,"radius"),number(p,"strength"));
     if (node.definitionId == "ccd")
@@ -247,9 +401,9 @@ QString emitNode(const FilterNode &node, bool gpu = true)
                        "clip = core.zsmooth.CCD(clip, threshold=%1, temporal_radius=%2, scale=max(1.0, clip.height / 240.0))\n"
                        "clip = core.resize.Bicubic(clip, format=vs.YUV444P16, matrix=_ccd_matrix)").arg(realNumber(p,"threshold"),number(p,"radius"));
     if (node.definitionId == "dct_filter")
-        return QString("clip = core.zsmooth.DCTFilter(clip, factors=[1,1,1,1,1,%1,%1,%1])").arg(realNumber(p,"high"));
+        return QString("clip = core.zsmooth.DCTFilter(clip, factors=[1,1,1,1,1,%1,%1,%1]" + extra + ")").arg(realNumber(p,"high"));
     if (node.definitionId == "temporal_soften")
-        return QString("clip = core.zsmooth.TemporalSoften(clip, radius=%1, threshold=[%2], scenechange=0, scalep=True)").arg(number(p,"radius"),realNumber(p,"threshold"));
+        return QString("clip = core.zsmooth.TemporalSoften(clip, radius=%1, threshold=[%2]" + fallback("scenechange", ", scenechange=0") + fallback("scalep", ", scalep=True") + extra + ")").arg(number(p,"radius"),realNumber(p,"threshold"));
     if (node.definitionId == "vertical_cleaner")
         return QString("clip = core.zsmooth.VerticalCleaner(clip, mode=[%1])").arg(choiceNumber(p,"mode"));
     if (node.definitionId == "clahe")
@@ -276,8 +430,47 @@ QString emitNode(const FilterNode &node, bool gpu = true)
                  number(p,"factor"),number(p,"gpu"),number(p,"threads"),booleanValue(p,"scene"))
             .arg(qMax(1, choiceCode(p,"inference_scale")));
     if (node.definitionId == "grain_add")
-        return QString("clip = core.grain.Add(clip, var=%1, constant=%2)")
+        return QString("clip = core.grain.Add(clip, var=%1, constant=%2" + extra + ")")
             .arg(realNumber(p, "var"), booleanValue(p, "constant"));
+    if (node.definitionId == "color_range") {
+        const bool full = p.value("output") == "PC";
+        const auto tag = [](bool pc) {
+            return QString("clip = core.std.SetFrameProps(clip, _Range=vs.RANGE_%1)").arg(pc ? "FULL" : "LIMITED");
+        };
+        const auto mapping = p.value("mapping").toString();
+        if (mapping == "仅改标记") return tag(full);
+        if (mapping == "硬限幅") {
+            return QStringLiteral(R"PY(_fmt = clip.format
+if _fmt.sample_type == vs.FLOAT or %1:
+    _float = _fmt.sample_type == vs.FLOAT
+    _scale = 1 / 255 if _float else 2 ** (_fmt.bits_per_sample - 8)
+    _lo, _hi = (0, 1) if %2 else (16 * _scale, 235 * _scale)
+    _uv = 0.5 if %2 else 112 * _scale
+    _center = 0 if _float else 128 * _scale
+    if _fmt.color_family == vs.YUV:
+        clip = core.std.Limiter(clip, min=[_lo] + [_center - _uv]*2, max=[_hi] + [_center + _uv]*2)
+    else:
+        clip = core.std.Limiter(clip, min=_lo, max=_hi)
+%3)PY").arg(full ? "False" : "True", full ? "True" : "False", tag(full));
+        }
+        const auto input = p.value("input").toString();
+        const QMap<QString, QString> dithers{{"有序", "ordered"}, {"随机", "random"}, {"误差扩散", "error_diffusion"}};
+        // zimg normalizes floating-point samples regardless of the range flag.
+        return (input == "自动" ? QString() : tag(input == "PC") + '\n') +
+            QStringLiteral(R"PY(if clip.format.sample_type == vs.INTEGER:
+    clip = core.resize.Point(clip, range_s='%1', dither_type='%2')
+else:
+    _y = '%3'
+    _uv = '%4'
+    _expr = [_y, _uv, _uv] if clip.format.color_family == vs.YUV else [_y]
+    _mapped = core.std.Expr(clip, expr=_expr)
+    clip = core.std.FrameEval(clip, lambda n, f, src=clip, dst=_mapped:
+        src if f.props.get('_Range', vs.RANGE_FULL) == vs.RANGE_%5 else dst, prop_src=clip)
+    %6)PY").arg(full ? "full" : "limited", dithers.value(p.value("dither").toString(), "none"),
+                full ? "x 255 * 16 - 219 / 0 max 1 min" : "x 219 * 16 + 255 /",
+                full ? "x 255 * 224 / -0.5 max 0.5 min" : "x 224 * 255 /",
+                full ? "FULL" : "LIMITED", tag(full));
+    }
     if (node.definitionId == "cube_lut") {
         const auto path = p.value("file").toString();
         const bool p3 = p.value("manual_space").toBool()
@@ -350,6 +543,13 @@ ScriptBuildResult VpyScriptBuilder::build(const QString &sourcePath, SourceFilte
     QStringList body;
     body << QStringLiteral("# Generated by VS Renderer. Edit the graph instead of this cache file.")
          << QStringLiteral("import vapoursynth as vs\nimport os")
+         << QStringLiteral("_vsr_color_dll = os.path.abspath(os.path.join(os.path.dirname(vs.__file__), '../../../../../color/v3_placebo-360.dll'))\n"
+                           "if os.name == 'nt' and os.path.isfile(_vsr_color_dll):\n"
+                           "    import ctypes\n"
+                           "    _vsr_color_lib = ctypes.WinDLL(_vsr_color_dll)\n"
+                           "    _vsr_planar = os.path.join(os.path.dirname(vs.__file__), 'plugins', 'vsrplacebo.dll')\n"
+                           "    if os.path.isfile(_vsr_planar) and not hasattr(vs.core, 'vsrplacebo'):\n"
+                           "        vs.core.std.LoadPlugin(_vsr_planar)")
          << QStringLiteral("core = vs.core")
          << QString();
 
@@ -465,8 +665,15 @@ def _vsr_rife(c, model, factor, gpu, threads, scene, scale):
         if (node.definitionId == "anime4k_region" && regions.isEmpty()) continue;
         if(FilterCatalog::isShader(node.definitionId) && QFileInfo(node.parameters.value("shader").toString()).suffix().compare("hlsl",Qt::CaseInsensitive)==0){result.errors.append(QStringLiteral("原生 HLSL 需要位于处理链末尾并启用原生预览；VapourSynth 编码导出请选择 GLSL。"));continue;}
         namespaces.insert(definition->pluginNamespace);
+        if (node.definitionId == "color_range" && node.parameters.value("mapping") == "线性映射")
+            namespaces.insert("resize");
         if(node.definitionId=="qtgmc"){namespaces.insert("znedi3");namespaces.insert("rgvs");namespaces.insert("misc");}
         if(node.definitionId=="sharpen_edges" || node.definitionId=="crispen_edges" || node.definitionId=="enhance_detail") namespaces.insert(QStringLiteral("placebo"));
+        if (node.definitionId == "nrdb") namespaces.insert("vszip");
+        if (node.definitionId == "jet_deband" || node.definitionId == "deband_mask") {
+            namespaces.insert("akarin");
+            namespaces.insert("resize2");
+        }
         if (node.definitionId == QStringLiteral("deband"))
             namespaces.insert(QStringLiteral("fmtc"));
         QString line = emitNode(node);

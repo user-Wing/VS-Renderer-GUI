@@ -1,3 +1,4 @@
+#include "runtime/FfmpegVersions.h"
 #include "runtime/PortableSession.h"
 #include "runtime/PortableQtPlugins.h"
 #include "runtime/PortableLayout.h"
@@ -13,6 +14,7 @@
 #include "player/PlayerImageTools.h"
 #include <QTimer>
 #include <QFileInfo>
+#include <QFileDialog>
 #include <QFile>
 #include <QMessageBox>
 #include <QTemporaryDir>
@@ -31,6 +33,41 @@
 #include <thread>
 
 namespace {
+#ifdef VSR_LITE_PLAYER
+// Resolve the portable INI after Qt starts, before loading the native playback DLL.
+bool ensureSingleFfmpeg(bool quiet)
+{
+    QSettings settings(vsr::configFile("ffmpeg.ini"), QSettings::IniFormat);
+    bool shared = vsr::loadFfmpegLibraries("player");
+    if (!shared) {
+        for (const auto &dir : qEnvironmentVariable("PATH").split(';', Qt::SkipEmptyParts)) {
+            if (vsr::loadFfmpegDirectory(dir)) { shared = true; break; }
+        }
+    }
+    if (shared && !vsr::ffTool("metadata", "ffmpeg").isEmpty() && !vsr::ffTool("metadata", "ffprobe").isEmpty()) return true;
+    if (quiet) return false;
+    for (;;) {
+        QString dir = QFileDialog::getExistingDirectory(nullptr, "选择本地 FFmpeg shared x64 的 bin 目录", vsr::programRoot());
+        if (dir.isEmpty()) return false;
+        if (!vsr::hasFfmpegLibraries(dir)) dir += "/bin";
+        if (!vsr::hasFfmpegLibraries(dir) || !QFileInfo(dir+"/ffmpeg.exe").isFile() || !QFileInfo(dir+"/ffprobe.exe").isFile() ||
+            (!shared && !vsr::loadFfmpegDirectory(dir))) {
+            QMessageBox::warning(nullptr, "VS Player", "请选择含 ffmpeg.exe、ffprobe.exe 及匹配共享库和全部依赖的目录。\n" + vsr::nativeFfmpegLibraries().join("、"));
+            continue;
+        }
+        auto dirs = settings.value("directories").toStringList();
+        if (!dirs.contains(dir, Qt::CaseInsensitive)) dirs.append(dir);
+        settings.setValue("directories", dirs);
+        if (!shared) settings.setValue("player", dir);
+        for (const auto *key : {"metadata", "images", "extract", "thumbnails"})
+            if (vsr::ffTool(key, "ffmpeg").isEmpty() || (QString(key) == "metadata" && vsr::ffTool(key, "ffprobe").isEmpty()))
+                settings.setValue(key, dir);
+        settings.sync();
+        return settings.status() == QSettings::NoError;
+    }
+}
+#endif
+
 void prefetchPlaybackLibraries(std::stop_token stop, bool standby = false) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     std::array<unsigned char,128*1024> buffer;
@@ -260,6 +297,14 @@ int main(int argc, char **argv) {
         return 1;
     }
     vsr::migratePortableLayout();
+#ifdef VSR_LITE_PLAYER
+    if (qEnvironmentVariableIsSet("VSR_SINGLE_PLAYER_PATH")) {
+        if (!ensureSingleFfmpeg(warm || app.arguments().value(1).startsWith("--"))) return 2;
+    } else
+#endif
+    {
+        vsr::loadFfmpegLibraries("player");
+    }
     if(app.arguments().value(1)=="--install-thumbnails"){
         auto extensions=app.arguments().mid(2);if(extensions.isEmpty())extensions=vsr::thumbnailExtensions();
         QString error;const bool ok=vsr::installPlayerThumbnails(extensions,&error);if(!ok)qWarning().noquote()<<error;return ok?0:1;

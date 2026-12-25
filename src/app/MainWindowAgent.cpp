@@ -76,13 +76,15 @@ void MainWindow::registerAgentWorkspace(AgentSession *session)
     add("list_filters", QStringLiteral("列出可添加的滤镜。传id可读取该滤镜参数类型、允许范围、选项和默认值。修改前先查询。"), schema({{"id", field("string")}}), [](const QJsonObject &args) {
         QJsonArray filters;
         for (const auto &definition : FilterCatalog::all()) {
+            if (!definition.listed && args.value("id").toString().isEmpty()) continue;
             if (!args.value("id").toString().isEmpty() && definition.id != args.value("id").toString()) continue;
             QJsonObject item{{"id", definition.id}, {"name", definition.name}, {"category", definition.category}, {"description", definition.description}};
+            if (!definition.modes.isEmpty()) item.insert("modes", QJsonArray::fromStringList(definition.modes));
             if (!args.value("id").toString().isEmpty()) {
                 QJsonArray parameters;
-                for (const auto &p : definition.parameters) parameters.append(QJsonObject{{"id", p.id}, {"label", p.label}, {"type", int(p.type)}, {"default", QJsonValue::fromVariant(p.defaultValue)}, {"minimum", p.minimum}, {"maximum", p.maximum}, {"choices", QJsonArray::fromStringList(p.choices)}});
+                for (const auto &p : definition.parameters) parameters.append(QJsonObject{{"id", p.id}, {"label", p.label}, {"type", int(p.type)}, {"default", QJsonValue::fromVariant(p.defaultValue)}, {"minimum", p.minimum}, {"maximum", p.maximum}, {"choices", QJsonArray::fromStringList(p.choices)}, {"samples", QJsonArray::fromStringList(p.samples)}});
                 item.insert("parameters", parameters);
-                item.insert("parameterTypes", QJsonObject{{"0", "integer"}, {"1", "number"}, {"2", "boolean"}, {"3", "choice string"}, {"4", "file path"}});
+                item.insert("parameterTypes", QJsonObject{{"0", "integer"}, {"1", "number"}, {"2", "boolean"}, {"3", "choice string"}, {"4", "file path"}, {"5", "text"}, {"6", "numeric string"}});
             }
             filters.append(item);
         }

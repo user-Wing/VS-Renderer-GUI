@@ -1,3 +1,4 @@
+#include "runtime/FfmpegVersions.h"
 #pragma once
 #include <QLabel>
 #include <QSlider>
@@ -26,7 +27,7 @@ class TimelineThumbnail final : public QObject {
     QString wanted_,running_,path_;qint64 second_=0;QPoint global_;QByteArray bytes_;
     void display(const QPixmap &p){label_->setPixmap(p);label_->adjustSize();auto point=global_-QPoint(label_->width()/2,label_->height()+20);if(auto *screen=QGuiApplication::screenAt(global_)){const auto area=screen->availableGeometry();point.setX(qBound(area.left(),point.x(),qMax(area.left(),area.right()-label_->width())));point.setY(qMax(area.top(),point.y()));}label_->move(point);label_->show();}
     void stop(){wanted_.clear();debounce_.stop();deadline_.stop();label_->hide();if(process_.state()!=QProcess::NotRunning)process_.kill();}
-    void launch(){if(wanted_.isEmpty()||path_!=source_()||!enabled_()){stop();return;}if(process_.state()!=QProcess::NotRunning){process_.kill();debounce_.start(100);return;}running_=wanted_;bytes_.clear();const auto override=qEnvironmentVariable("VSR_THUMBNAIL_FFMPEG");const auto ff=override.isEmpty()?QDir(QCoreApplication::applicationDirPath()).filePath("ffmpeg.exe"):override;if(!QFileInfo::exists(ff)){label_->setText(QStringLiteral("缩略图需要随包 ffmpeg.exe"));return;}
+    void launch(){if(wanted_.isEmpty()||path_!=source_()||!enabled_()){stop();return;}if(process_.state()!=QProcess::NotRunning){process_.kill();debounce_.start(100);return;}running_=wanted_;bytes_.clear();const auto override=qEnvironmentVariable("VSR_THUMBNAIL_FFMPEG");const auto ff=override.isEmpty()?vsr::ffTool("thumbnails", "ffmpeg"):override;if(!QFileInfo::exists(ff)){label_->setText(QStringLiteral("缩略图需要随包 ffmpeg.exe"));return;}
         process_.start(ff,{"-hide_banner","-loglevel","error","-threads","1","-ss",QString::number(second_),"-i",path_,"-an","-sn","-dn","-frames:v","1","-vf","scale=240:135:force_original_aspect_ratio=decrease","-threads","1","-f","image2pipe","-vcodec","png","pipe:1"});deadline_.start(10000);
     }
 protected:

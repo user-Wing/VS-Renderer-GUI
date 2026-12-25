@@ -62,6 +62,7 @@ Copy-Item -LiteralPath (Join-Path $package "licenses") -Destination $sitePackage
 Copy-Item -LiteralPath (Join-Path $package "runtime-components.json") -Destination $sitePackage -Force
 
 $pluginFiles = @(
+    "plugins\avscompat.dll",
     "plugins\bm3d.dll",
     "plugins\bm3dvk2.dll",
     "plugins\libbestsource.dll",
@@ -134,3 +135,9 @@ Write-Host "Bundled VapourSynth runtime ready: $OutputDirectory"
 
 & python (Join-Path $PSScriptRoot 'stage-extra-vs-filters.py') --output $OutputDirectory
 if ($LASTEXITCODE -ne 0) { throw 'Extra API4 filter staging failed.' }
+
+& python (Join-Path $PSScriptRoot 'stage-vs-deband.py') --output $OutputDirectory
+if ($LASTEXITCODE -ne 0) { throw 'Deband plugin staging failed.' }
+
+& python (Join-Path $PSScriptRoot 'stage-vs-catalog.py') --output $OutputDirectory
+if ($LASTEXITCODE -ne 0) { throw 'VS extension staging failed.' }

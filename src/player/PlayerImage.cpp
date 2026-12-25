@@ -1,3 +1,4 @@
+#include "runtime/FfmpegVersions.h"
 #include "player/PlayerFfmpeg.h"
 #include "player/PlayerImage.h"
 #include "image/RawFormats.h"
@@ -233,7 +234,7 @@ void PlayerImage::open(const QString &path) {
                 HeifGrid grid;
                 if (suffix == "heic" || suffix == "heif") {
                     QProcess probe;
-                    const auto probePath = QDir(runtime).filePath("ffprobe.exe");
+                    const auto probePath = ffTool("images", "ffprobe");
                     probe.start(QFileInfo::exists(probePath) ? probePath : QStringLiteral("ffprobe.exe"),
                         {"-v","error","-show_stream_groups","-of","json",path});
                     if (probe.waitForFinished(5000) && !probe.exitCode())

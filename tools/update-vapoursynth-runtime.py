@@ -1,4 +1,4 @@
-"""Install pinned R81 and GPU/temporal plugins without removing existing plugins."""
+"""Install pinned R83RC1 and GPU/temporal plugins without removing existing plugins."""
 import argparse
 import hashlib
 import io
@@ -10,7 +10,7 @@ import urllib.request
 import zipfile
 
 PACKAGES = [
-    ('vapoursynth', '81', 'vapoursynth-81-cp312-abi3-win_amd64.whl', '8de011b9d372ca1593ccbe6ea164c5d093ef44905a69597fa3d8099d38ce381c'),
+    ('vapoursynth', '83rc1', 'vapoursynth-83rc1-cp312-abi3-win_amd64.whl', 'cc2814025ce999bdb71232c4a3b56c40ed5dfa699f7c536a339cd9484c38fd1b'),
     ('vapoursynth-bm3d', '11.0', 'vapoursynth_bm3d-11.0-py3-none-win_amd64.whl', 'd6b2223e2bf55df785d19fe1b347c59b6a7c78bd84cb328041ff52f2f10403a7'),
     ('vapoursynth-bm3dvk2', '1.0', 'vapoursynth_bm3dvk2-1.0-py3-none-win_amd64.whl', 'd213fe02022d62b77fab412f90e48028bbbb2045066ae2438507498902a8c633'),
     ('vapoursynth-bestsource', '22', 'vapoursynth_bestsource-22-py3-none-win_amd64.whl', '4dc2275d145128a2a86fa32efaab9fbab8e22582bfdf173b460f2ff33858c230'),
@@ -32,7 +32,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--site-packages', type=Path, required=True)
     parser.add_argument('--portable-archive', type=Path)
-    parser.add_argument('--cache', type=Path, default=Path('.deps/vs-r81-wheels'))
+    parser.add_argument('--cache', type=Path, default=Path('.deps/vs-r83rc1-wheels'))
     args = parser.parse_args()
     args.cache.mkdir(parents=True, exist_ok=True)
     manifest = []

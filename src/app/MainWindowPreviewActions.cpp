@@ -219,7 +219,7 @@ QWidget *MainWindow::buildContextMenuSettings()
     auto *rename = button(QStringLiteral("重命名"));
     rename->setEnabled(false);
     auto *filters = new QComboBox(page);
-    for (const auto &definition : FilterCatalog::all()) filters->addItem(definition.name, definition.id);
+    for (const auto &definition : FilterCatalog::all()) if (definition.listed) filters->addItem(definition.name, definition.id);
     controls->addWidget(filters, 1);
     auto *addFilter = button(QStringLiteral("加入滤镜"));
     auto *remove = button(QStringLiteral("移除所选"));

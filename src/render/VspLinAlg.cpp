@@ -77,7 +77,7 @@ struct Network {
         auto getInterface=reinterpret_cast<decltype(&D3D12GetInterface)>(
             GetProcAddress(GetModuleHandleW(L"d3d12.dll"),"D3D12GetInterface"));
         check(getInterface?getInterface(CLSID_D3D12SDKConfiguration,IID_PPV_ARGS(&sdk)):E_NOTIMPL);
-        check(sdk->CreateDeviceFactory(621,".\\D3D12\\",IID_PPV_ARGS(&factory)));
+        check(sdk->CreateDeviceFactory(621,".\\",IID_PPV_ARGS(&factory)));
         check(factory->CreateDevice(adapter.Get(),D3D_FEATURE_LEVEL_12_0,IID_PPV_ARGS(&dev)));
         D3D12_FEATURE_DATA_SHADER_MODEL sm{D3D_SHADER_MODEL_6_10};
         check(dev->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL,&sm,sizeof(sm)));

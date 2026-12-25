@@ -21,26 +21,6 @@ static int exists(const wchar_t *p) {
     return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
-static const wchar_t *ffmpegFiles[] = {
-    L"ffmpeg.exe", L"ffprobe.exe", L"avcodec-63.dll", L"avformat-63.dll",
-    L"avutil-61.dll", L"swresample-7.dll", L"swscale-10.dll", L"avfilter-12.dll"
-};
-static int checkFfmpeg(const wchar_t *searchPath, BOOL quiet) {
-    wchar_t found[4096], message[2048];
-    for (unsigned i = 0; i < sizeof(ffmpegFiles) / sizeof(ffmpegFiles[0]); ++i) {
-        DWORD count = SearchPathW(searchPath, ffmpegFiles[i], NULL, 4096, found, NULL);
-        if (count && count < 4096 && exists(found)) continue;
-        if (quiet) return 0;
-        swprintf_s(message, 2048,
-            L"需要 FFmpeg shared x64 组件，缺少：%ls\n\n"
-            L"请将组件放在 VS-Player.exe 同目录，或将其 bin 目录加入 PATH 环境变量。\n"
-            L"需要 ffmpeg.exe、ffprobe.exe，以及 avcodec-63、avformat-63、avutil-61、"
-            L"swresample-7、swscale-10、avfilter-12 DLL 和它们的依赖。\n"
-            L"仅有静态版 ffmpeg.exe 不能替代这些共享库。", ffmpegFiles[i]);
-        fail(message); return 0;
-    }
-    return 1;
-}
 static int launchAndWait(const wchar_t *file, wchar_t *cmd, const wchar_t *dir) {
     STARTUPINFOW si = { 0 };
     PROCESS_INFORMATION pi = { 0 };
@@ -106,7 +86,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR args, int show
     if(standby){stop=vspBeginStandby(self);if(!stop)return 0;}
     else if((!args || wcsncmp(args,L"--",2)) && vspKeepInSession(parent, FALSE))stop=vspBeginStandby(self);
     wchar_t originalPath[28000]={0},externalPath[32768];GetEnvironmentVariableW(L"PATH",originalPath,28000);swprintf_s(externalPath,32768,L"%ls;%ls",parent,originalPath);
-    if(!checkFfmpeg(externalPath,standby)){result=2;goto done;}
     input=CreateFileW(self,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
     if(input==INVALID_HANDLE_VALUE){if(!standby)fail(L"Cannot open single-file package.");goto done;}
     LARGE_INTEGER size,pos;PackageFooter footer={0};DWORD bytes=0;

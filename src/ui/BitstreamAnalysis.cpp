@@ -1,3 +1,4 @@
+#include "runtime/FfmpegVersions.h"
 #include "ui/BitstreamAnalysis.h"
 #include "backend/ThreeFpPlayer.h"
 #include "ui/PreviewPane.h"
@@ -27,12 +28,7 @@ constexpr qint64 analysisBytes = 64 * 1024 * 1024;
 
 QString localTool(const QString &name)
 {
-    const QDir base(QCoreApplication::applicationDirPath());
-    for (const auto &folder : {QString(), QStringLiteral("tools/ffmpeg/")}) {
-        const auto file = base.filePath(folder + name + ".exe");
-        if (QFileInfo(file).isFile()) return file;
-    }
-    return QStandardPaths::findExecutable(name);
+    return ffTool("bitstream", name);
 }
 
 QJsonObject unit(qint64 offset, qint64 length, int type, const QString &name, int frame = -1, int kind = -1)

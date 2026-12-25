@@ -38,6 +38,5 @@ if($LASTEXITCODE -ne 0){throw 'Anime4K Fast Native build failed.'}
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 Copy-Item -LiteralPath "$NativeRoot/FFF.Native/x64/Release/FFF.Native.dll" -Destination $OutputDirectory -Force
 if($matrixArgs.Count){
-    $core=New-Item -ItemType Directory -Path (Join-Path $OutputDirectory 'D3D12') -Force
-    Copy-Item -LiteralPath "$sdk/bin/x64/D3D12Core.dll" -Destination $core.FullName -Force
+    Copy-Item -LiteralPath "$sdk/bin/x64/D3D12Core.dll" -Destination $OutputDirectory -Force
 }
