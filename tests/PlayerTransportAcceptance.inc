@@ -56,6 +56,121 @@ void checkTrackPopupKeyboardAndTransportBounds() {
     }
 }
 
+void checkHiddenAv1Keyframe() {
+    QFETCH(int,mode);
+    const auto path=qEnvironmentVariable("VSR_TEST_AV1_HIDDEN_KEY");
+    if(path.isEmpty())QSKIP("Set VSR_TEST_AV1_HIDDEN_KEY to a seekable AV1 clip with hidden keyframes");
+    const auto target=qEnvironmentVariable("VSR_TEST_AV1_RESUME_MS","2125").toLongLong()*10000;
+    QSettings settings(configPath(),QSettings::IniFormat);
+    settings.setValue("decode/mode",mode);
+    settings.setValue("player/muted",true);
+    settings.setValue("playback/remember",true);
+    settings.sync();
+    QTemporaryDir history;
+    PlayerWindow player;
+    player.history_=std::make_unique<QSettings>(history.filePath("history.ini"),QSettings::IniFormat);
+    const auto key=QCryptographicHash::hash(QFileInfo(path).absoluteFilePath().toUtf8(),QCryptographicHash::Sha256).toHex();
+    player.history_->setValue("positions/"+QString::fromLatin1(key),target);
+    player.show();
+    QVERIFY(player.openFile(path));
+    bool resume=true;
+    for(const qint64 at : {target,0LL,target}) {
+        if(!resume)player.seekTime(at);
+        resume=false;
+        const auto before=player.snapshot().presentedVideoFrames;
+        QTRY_VERIFY_WITH_TIMEOUT(player.playing_ && player.snapshot().presentedVideoFrames>=before+6 &&
+            player.position()>=at && player.position()<at+15000000,5000);
+        const auto snap=player.snapshot();
+        QCOMPARE(snap.decodeMode,unsigned(mode));
+        QCOMPARE(snap.decodeErrors,0u);
+        QVERIFY(snap.frameTimeBaseDenominator>0);
+        const auto pts=snap.framePts*double(snap.frameTimeBaseNumerator)/snap.frameTimeBaseDenominator;
+        QVERIFY(qAbs(pts-snap.position100ns/1e7)<0.25);
+    }
+}
+void checkAv2Playback() {
+    QFETCH(int,mode);
+    const auto path=qEnvironmentVariable("VSR_TEST_AV2");
+    if(path.isEmpty())QSKIP("Set VSR_TEST_AV2 to a seekable AV2 clip of 60 seconds or longer");
+    QSettings settings(configPath(),QSettings::IniFormat);
+    settings.setValue("decode/mode",mode);
+    settings.setValue("playback/remember",false);
+    settings.sync();
+    PlayerWindow player;player.show();
+    QVERIFY(player.openFile(path));
+    // Exercise both autoplay and a user seek arriving before Open completes.
+    if(mode==2)player.seekTime(0);
+    bool opening=true;
+    for(const auto at : {0LL,551250000LL,0LL}){
+        if(!opening)player.seekTime(at);
+        opening=false;
+        const auto before=player.snapshot().presentedVideoFrames;
+        QTRY_VERIFY_WITH_TIMEOUT(player.playing_ && player.snapshot().presentedVideoFrames>=before+10 &&
+            player.position()>=at && player.position()<at+20000000,12000);
+        const auto snap=player.snapshot();
+        QCOMPARE(snap.decodeMode,1u);
+        QCOMPARE(snap.decodeErrors,0u);
+        QVERIFY(snap.frameTimeBaseDenominator>0);
+        const auto pts=snap.framePts*double(snap.frameTimeBaseNumerator)/snap.frameTimeBaseDenominator;
+        QVERIFY(qAbs(pts-snap.position100ns/1e7)<0.25);
+        if(at>0){
+            const auto frame=player.clock_->capture();
+            QVERIFY(!frame.isNull());
+            QTest::qWait(450);
+            const auto next=player.clock_->capture();
+            QVERIFY(!next.isNull() && next!=frame);
+            int low=255,high=0;
+            for(int y=frame.height()/4;y<3*frame.height()/4;y+=16)
+                for(int x=frame.width()/4;x<3*frame.width()/4;x+=16){
+                    const int luma=qGray(frame.pixel(x,y));
+                    low=qMin(low,luma);
+                    high=qMax(high,luma);
+                }
+            QVERIFY2(high-low>12,"AV2 seek produced a blank frame");
+        }
+    }
+}
+void checkFatalPlaybackLog() {
+    QTemporaryDir dir;
+    QFile bad(dir.filePath("broken.webm"));
+    QVERIFY(bad.open(QIODevice::WriteOnly));bad.write("invalid");bad.close();
+    PlayerWindow player;player.show();
+    QVERIFY(player.openFile(bad.fileName()));
+    QTRY_COMPARE_WITH_TIMEOUT(player.snapshot().state,ThreeFpState::Failed,5000);
+    QTRY_VERIFY_WITH_TIMEOUT(player.findChild<QDialog*>("playerPlaybackError"),1000);
+    auto *dialog=player.findChild<QDialog*>("playerPlaybackError");
+    auto *details=dialog->findChild<QPlainTextEdit*>();
+    QVERIFY(details);
+    const auto log=details->toPlainText();
+    QVERIFY(player.clock_->lastError().startsWith("[open /"));
+    QVERIFY(log.contains(player.clock_->lastError()));
+    QVERIFY(log.contains(VSR_VERSION) && log.contains("3FP") && !log.contains(dir.path()));
+    auto *save=dialog->findChild<QPushButton*>("savePlaybackLog");
+    QVERIFY(save);
+    const auto path=dir.filePath("report.log");
+    const auto old=QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    const auto restore=qScopeGuard([&]{QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,old);});
+    save->click();
+    auto *picker=dialog->findChild<QFileDialog*>();
+    QVERIFY(picker);
+    picker->reject();
+    QTRY_VERIFY(!dialog->findChild<QFileDialog*>());
+    QVERIFY(dialog->isVisible() && !QFile::exists(path));
+    save->click();
+    picker=dialog->findChild<QFileDialog*>();
+    QVERIFY(picker);
+    auto *edit=picker->findChild<QLineEdit*>("fileNameEdit");
+    QVERIFY(edit);
+    edit->setText(path);
+    QCOMPARE(picker->selectedFiles().first(),path);
+    static_cast<QDialog*>(picker)->accept();
+    QFile file(path);QTRY_VERIFY(file.exists());QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(QString::fromUtf8(file.readAll()),log);
+    dialog->close();QTest::qWait(150);
+    QVERIFY(!player.findChild<QDialog*>("playerPlaybackError"));
+}
+
 void checkPausedTransport() {
     QTemporaryDir directory;
     QString video=qEnvironmentVariable("VSR_TRANSPORT_MEDIA");

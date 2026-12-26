@@ -1,11 +1,23 @@
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
-  <ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(VspSdk)'!=''">
     <ClCompile>
       <PreprocessorDefinitions>VSP_LINALG=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)..\src\render;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
   </ItemDefinitionGroup>
-  <ItemGroup>
+  <ItemDefinitionGroup Condition="'$(VspVulkanHeaders)'!=''">
+    <ClCompile>
+      <PreprocessorDefinitions>VSP_MOE=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)..\src\render;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup Condition="'$(VspVulkanHeaders)'!=''">
+    <ClCompile Include="$(MSBuildThisFileDirectory)..\src\render\VspMoe.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <AdditionalIncludeDirectories>$(VspVulkanHeaders);$(VspGenerated);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup Condition="'$(VspSdk)'!=''">
     <ClCompile Include="$(MSBuildThisFileDirectory)..\src\render\VspLinAlg.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <AdditionalIncludeDirectories>$(VspSdk)\include;$(VspGenerated);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>

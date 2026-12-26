@@ -44,6 +44,7 @@
 #include <QSlider>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
+#include <QPlainTextEdit>
 #include <QTest>
 #include <QTableWidget>
 #include <QAbstractItemDelegate>
@@ -154,6 +155,11 @@ private slots:
     void exactSeekTargets_data(){exactSeekTargetsData();}
     void exactSeekTargets(){checkExactSeekTargets();}
     void pausedTransport_data(){QTest::addColumn<int>("mode");QTest::newRow("SW")<<1;QTest::newRow("HW")<<2;}
+    void hiddenAv1Keyframe_data(){pausedTransport_data();}
+    void hiddenAv1Keyframe(){checkHiddenAv1Keyframe();}
+    void av2Playback_data(){pausedTransport_data();}
+    void av2Playback(){checkAv2Playback();}
+    void fatalPlaybackLog(){checkFatalPlaybackLog();}
     void pausedTransport(){checkPausedTransport();}
     void rapidPauseResume_data(){pausedTransport_data();}
     void rapidPauseResume(){checkRapidPauseResume();}
@@ -396,6 +402,15 @@ private slots:
         QTimer::singleShot(100,&player,[&]{
             auto *dialog=player.findChild<QDialog*>("playerSettings");if(!dialog)return;
             const auto close=qScopeGuard([&]{dialog->reject();});
+            auto *video=dialog->findChild<QComboBox*>("playerVideoRenderer");
+            auto *mode=dialog->findChild<QComboBox*>("playerRenderMode");
+            QVERIFY(video && mode);QCOMPARE(video->currentText(),QString("VS"));
+            QCOMPARE(mode->parentWidget(),video->parentWidget());
+            QCOMPARE(mode->count(),4);QCOMPARE(mode->currentText(),QString("auto"));
+            QCOMPARE(mode->itemText(1),QString("Vulkan"));QCOMPARE(mode->itemText(2),QString("D3D11"));
+            QCOMPARE(mode->itemText(3),QString("D3D12 LinAlg (experimental)"));
+            if(video->count()>1){video->setCurrentIndex(1);QVERIFY(mode->isHidden());video->setCurrentIndex(0);}
+            QVERIFY(!mode->isHidden());mode->setCurrentIndex(1);
             auto *renderer=dialog->findChild<QComboBox*>("playerAudioRenderer");
             auto *endpoint=dialog->findChild<QComboBox*>("playerAudioEndpoint");
             auto *exclusive=dialog->findChild<QCheckBox*>("playerAudioExclusive");
@@ -406,6 +421,7 @@ private slots:
             endpoint->addItem("Saved unavailable test endpoint","test-endpoint");endpoint->setCurrentIndex(endpoint->count()-1);exclusive->setChecked(true);
             auto *apply=dialog->findChild<QPushButton*>("playerApplySettings");QVERIFY(apply);apply->click();
             QSettings saved(path,QSettings::IniFormat);QCOMPARE(saved.value("audio/renderer").toString(),QString("3FP"));
+            QCOMPARE(saved.value("render/mode").toInt(),1);
             QCOMPARE(saved.value("audio/endpoint").toString(),QString("test-endpoint"));QVERIFY(saved.value("audio/exclusive").toBool());checked=true;
         });
         QTimer::singleShot(5000,&player,[&]{if(auto *dialog=player.findChild<QDialog*>("playerSettings"))dialog->reject();});

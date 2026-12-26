@@ -1,11 +1,11 @@
-"""Build the optional SM 6.10 kernels from VSP's own bundled weights."""
+"""Extract the bundled MoeSR model once. Each backend is optional at build time."""
 from pathlib import Path
 import re, sys, hashlib, json, subprocess, struct
 root = Path(__file__).resolve().parents[1]
 assets = root/'assets/builtin-shaders'
 out = Path(sys.argv[1]).resolve()
 out.mkdir(parents=True, exist_ok=True)
-dxc = Path(sys.argv[2])
+dxc = Path(sys.argv[2]) if sys.argv[2]!='-' else None
 data = bytearray()
 header = []
 def floats(s):
@@ -48,9 +48,28 @@ for layer in range(7):
     constant('moe'+str(layer),len(data))
     emit(weights,'e' if layer else 'f')
     emit(bias+slope)
-header.append('constexpr unsigned char weights[] = {')
+header.append('alignas(16) constexpr unsigned char weights[] = {')
 for i in range(0,len(data),32):header.append(','.join(map(str,data[i:i+32]))+',')
 header.append('};')
+if len(sys.argv)>3:
+    glslc = Path(sys.argv[3])
+    shared=['#pragma once','namespace vsr::moe {',*header,'}']
+    (out/'VspMoeWeights.h').write_text('\n'.join(shared))
+    subprocess.run([sys.executable, root/'tools/build-vsp-moe11.py',out],check=True)
+    subprocess.run([sys.executable,'-B',root/'tools/build-vsp-vulkan.py',out,glslc],check=True)
+    spirv=[]
+    for name,defines in [('head',['HEAD']),('body',['MATRIX','CHANNELS=32']),('last',['MATRIX','CHANNELS=16']),('tail',['TAIL'])]:
+        path=out/('moe-'+name+'.spv')
+        subprocess.run([glslc,'--target-env=vulkan1.3','-O',*['-D'+d for d in defines],
+                        '-o',path,root/'src/render/VspMoe.comp'],check=True)
+        blob=path.read_bytes()
+        words=struct.unpack('<%dI'%(len(blob)//4),blob)
+        spirv.append('constexpr uint32_t spv_'+name+'[] = {')
+        for i in range(0,len(words),16):spirv.append(','.join(map(str,words[i:i+16]))+',')
+        spirv.append('};')
+    (out/'VspMoeSpv.h').write_text('\n'.join(spirv))
+if not dxc:
+    sys.exit(0)
 for name,entry,channels in [('head','head',32),('body','conv',32),('last','conv',12),('shuffle','shuffle',32)]:
     subprocess.run([dxc,'-T','cs_6_10','-HV','2021','-enable-16bit-types','-O3','-E',entry,'-DCHANNELS='+str(channels),
                     '-Fo',out/(name+'.dxil'),'-Fh',out/(name+'.h'),'-Vn','cs_'+name,root/'src/render/VspLinAlg.hlsl'],check=True)

@@ -1,0 +1,85 @@
+diff --git a/FFF.Native/3FP/Core/PlayerSession.cpp b/FFF.Native/3FP/Core/PlayerSession.cpp
+--- a/FFF.Native/3FP/Core/PlayerSession.cpp
++++ b/FFF.Native/3FP/Core/PlayerSession.cpp
+@@ -948,14 +948,15 @@
+     return false;
+ }
+ 
+-void FilterAv1HardwareTimecodeMetadata(const AVCodecContext* decoder,
+-    AVPacket* packet) noexcept {
++void PrepareAv1HardwarePacket(const AVCodecContext* decoder,
++    AVPacket* packet, bool needKeyframe) noexcept {
+     if (decoder == nullptr || packet == nullptr || packet->data == nullptr || packet->size <= 0 ||
+         decoder->codec_id != AV_CODEC_ID_AV1 || decoder->hw_device_ctx == nullptr) return;
+ 
+     auto* source = packet->data;
+     const auto sourceSize = static_cast<std::size_t>(packet->size);
+-    const auto readObu = [&source, sourceSize](std::size_t& offset, std::size_t& obuStart,
++    bool sequenceHeader = false, keyframe = false;
++    const auto readObu = [&](std::size_t& offset, std::size_t& obuStart,
+         std::size_t& obuEnd, bool& remove) noexcept {
+         obuStart = offset;
+         const auto header = source[offset++];
+@@ -973,6 +974,18 @@
+             payloadSize > sourceSize - offset) return false;
+         const auto payloadStart = offset;
+         obuEnd = offset + static_cast<std::size_t>(payloadSize);
++        // A libaom temporal unit can start with a hidden KEY_FRAME but end
++        // with a displayed INTER_FRAME. FFmpeg may leave AV_PKT_FLAG_KEY clear.
++        // Only the first frame after an in-band, non-reduced sequence header
++        // can reopen the gate. Its first bits are show_existing_frame, frame_type.
++        if (needKeyframe) {
++            if (type == 1)
++                sequenceHeader = payloadSize > 0 && !(source[payloadStart] & 0x08);
++            if (type == 3 || type == 6) {
++                keyframe = sequenceHeader && payloadSize > 0 && !(source[payloadStart] & 0xe0);
++                needKeyframe = false;
++            }
++        }
+         remove = false;
+         if (type == 5 && payloadSize > 0) {
+             std::size_t metadataOffset = payloadStart;
+@@ -998,6 +1011,7 @@
+         if (remove) removedTimecode = true;
+         else filteredSize += obuEnd - obuStart;
+     }
++    if (keyframe && !(packet->flags & AV_PKT_FLAG_CORRUPT)) packet->flags |= AV_PKT_FLAG_KEY;
+     if (!removedTimecode || filteredSize == 0 || filteredSize > static_cast<std::size_t>(INT_MAX)) return;
+     if (av_packet_make_writable(packet) < 0) return;
+     source = packet->data;
+@@ -13196,6 +13210,7 @@
+     // picture before the decoder's reference chain exists; the decoder answers that
+     // with AVERROR_EXTERNAL, which used to end as a permanent CPU session. Dropping
+     // to the next keyframe is the recovery, not a decoder switch.
++    if (video) PrepareAv1HardwarePacket(decoder, packet, baseHardwareDecoder && hardwareKeyframeGate_);
+     if (baseHardwareDecoder && packet != nullptr && hardwareKeyframeGate_) {
+         if ((packet->flags & AV_PKT_FLAG_KEY) != 0) {
+             hardwareKeyframeGate_ = false;
+@@ -13320,9 +13335,6 @@
+         }
+         return receiveResult;
+     };
+-    if (video) {
+-        FilterAv1HardwareTimecodeMetadata(decoder, packet);
+-    }
+     // Generic/hardware decode arm timing. Only the video path feeds
+     // videoDecode100ns_ (audio decoding has its own story and the software video
+     // worker records its own arm); early returns below (fallbacks, failures,
+@@ -18604,7 +18616,16 @@
+         return;
+     }
+     try {
+-        SuspendAudioRenderer(true); snapshot_.state = FFF3FPState::Failed; state_.store(FFF3FPState::Failed); PublishSnapshot();
++        SuspendAudioRenderer(true);
++        // VSP polls the snapshot and GetLastError independently. Publish the
++        // cause first so a Failed snapshot cannot expose a previous warning.
++        try {
++            message = std::string("[") + (operation ? operation : "playback") +
++                " / " + std::to_string(static_cast<int>(result)) + "] " + message;
++            std::lock_guard lock(errorMutex_);
++            lastError_ = message;
++        } catch (...) {}
++        snapshot_.state = FFF3FPState::Failed; state_.store(FFF3FPState::Failed); PublishSnapshot();
+         // Terminal failure returns the route lease now rather than leaving it
+         // pinned until Close/teardown. Idempotent: DoClose releases again on the
+         // way out, and a replacement Open re-acquires only when Active() is false.

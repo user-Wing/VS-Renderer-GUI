@@ -360,6 +360,8 @@ int PlayerWindow::scalingAlgorithm(bool downscale) const {
 }
 void PlayerWindow::applyScaling() {
     auto *visible=direct_?clock_.get():output_.get();const bool native=scalingAlgorithm()==7;
+    const auto mode=settings_->value("render/mode",0).toUInt();
+    visible->setEnhancementMode(mode);
     visible->setVideoEnhancement(false,settings_->value("render/rtxVsr",false).toBool());
     visible->setVideoEnhancement(true,direct_ && native && settings_->value("render/trueHdr",false).toBool());
     openNguActive_=false;
@@ -387,7 +389,7 @@ void PlayerWindow::applyScaling() {
         // A new source must publish its own metadata before reusing the remembered shader.
         const bool sourceReady=source_.isEmpty() || positionRestored_;
         const bool compatible=sourceReady && !hlslFailed_ && !imageMode_ && !audioMode_ && !networkSource() && hlslColorCompatible();
-        const bool linalg=compatible && nativeAnime_ && qualityStage_==10 && settings_->value("experimental/d3d12LinAlg",false).toBool();
+        const bool linalg=compatible && nativeAnime_ && qualityStage_==10 && mode==3;
         if(!visible->setCustomShader(compatible?customShaderPackage_:QString(),0,0,linalg) && compatible && !customShaderPackage_.isEmpty()){
             hlslFallback_=tr("自定义 HLSL 未启用：%1").arg(visible->lastError());visible->setCustomShader({});
             if(nativeAnime_ && (qualityStage_==6 || qualityStage_==7)){

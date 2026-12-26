@@ -11,6 +11,9 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#ifdef VSP_MOE
+#include "VspMoe.h"
+#endif
 
 namespace vsr::anime4k {
 using Microsoft::WRL::ComPtr;
@@ -29,7 +32,10 @@ class Pipeline {
         unsigned width=0, height=0;DXGI_FORMAT format=DXGI_FORMAT_UNKNOWN;
     };
     static constexpr unsigned passCount=unsigned(std::size(anime4kPasses));
-    std::array<Surface,passCount+3> surfaces_;
+    std::array<Surface,passCount+4> surfaces_;
+#ifdef VSP_MOE
+    vsr::moe::ShaderFilter graphics_;
+#endif
     std::array<ComPtr<ID3D11PixelShader>,passCount> shaders_;
     ComPtr<ID3D11VertexShader> vertex_;
     ComPtr<ID3D11PixelShader> copy_;
@@ -97,7 +103,12 @@ float4 merge(V v):SV_Target{float4 p=tex.SampleLevel(smp,v.uv,0);float oldY=dot(
         c->OMSetRenderTargets(0,nullptr,nullptr);
     }
 public:
-    void reset(){surfaces_={};shaders_={};vertex_.Reset();copy_.Reset();extractLuma_.Reset();mergeLuma_.Reset();lumaConstants_.Reset();sampler_.Reset();device_=nullptr;processed_=nullptr;}
+    unsigned mode=0;
+    void reset(){
+#ifdef VSP_MOE
+        graphics_={};
+#endif
+        surfaces_={};shaders_={};vertex_.Reset();copy_.Reset();extractLuma_.Reset();mergeLuma_.Reset();lumaConstants_.Reset();sampler_.Reset();device_=nullptr;processed_=nullptr;}
     // Native colour conversion renders once at source resolution into this target.
     ID3D11RenderTargetView* input(ID3D11Device* device,unsigned w,unsigned h) {
         return initialize(device) && surface(device,surfaces_[passCount],w,h)?surfaces_[passCount].target.Get():nullptr;
@@ -136,6 +147,17 @@ public:
         };
         for(const char* hook:{"LUMA","MAIN","PREKERNEL"}){
           if(std::string(hook)=="LUMA" && !enhanced)continue;
+#ifdef VSP_MOE
+          if(std::string(hook)=="MAIN" && (algorithm==9 || algorithm==10)){
+              auto& result=surfaces_[passCount+3];
+              graphics_.model=1;
+              unsigned vw=0,vh=0;
+              if(graphics_.prepare(c,mode,input.width,input.height,w,h,vw,vh) &&
+                 surface(device_,result,vw,vh) && graphics_.run(c,saved["MAIN"]->texture.Get(),result.texture.Get())){
+                  processed_=&result;return true;
+              }
+          }
+#endif
           for(unsigned i=0;i<shaders_.size();++i){
             const auto& p=anime4kPasses[i];if(p.program!=(std::string(hook)=="LUMA"?2:program) || std::string(p.hook)!=hook || !eval(p.when))continue;
             saved["HOOKED"]=saved[std::string(hook)=="LUMA"?"LUMA":"MAIN"];

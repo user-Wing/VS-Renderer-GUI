@@ -21,12 +21,26 @@ if(!$MSBuild){
 $buildProcess=[System.Diagnostics.Process]::GetCurrentProcess()
 $previousPriority=$buildProcess.PriorityClass
 $matrixArgs=@()
-if($env:VSP_LINALG_DXC){
-    $sdk=(Resolve-Path -LiteralPath $env:VSP_LINALG_SDK -ErrorAction Stop).Path
+$vkHeaders=Join-Path $projectRoot '.deps/vulkan-headers/include'
+$glslc=$env:VSP_GLSLC
+if(!$glslc){$glslc=Join-Path $projectRoot 'dist/VS-GUI-Full/tools/shader-tools/glslc.exe'}
+$moe=(Test-Path -LiteralPath "$vkHeaders/vulkan/vulkan_raii.hpp") -and (Test-Path -LiteralPath $glslc)
+if($env:VSP_LINALG_DXC -or $moe){
     $generated=Join-Path $NativeRoot 'FFF.Native/obj/VspLinAlg'
-    & python (Join-Path $PSScriptRoot 'build-vsp-linalg.py') $generated $env:VSP_LINALG_DXC
-    if($LASTEXITCODE -ne 0){throw 'LinAlg shader build failed.'}
-    $matrixArgs=@("/p:ForceImportBeforeCppTargets=$PSScriptRoot/VspLinAlg.targets","/p:VspSdk=$sdk","/p:VspGenerated=$generated")
+    $matrixArgs=@("/p:ForceImportBeforeCppTargets=$PSScriptRoot/VspLinAlg.targets","/p:VspGenerated=$generated")
+    $dxc='-'
+    if($env:VSP_LINALG_DXC){
+        $dxc=$env:VSP_LINALG_DXC
+        $sdk=(Resolve-Path -LiteralPath $env:VSP_LINALG_SDK -ErrorAction Stop).Path
+        $matrixArgs+="/p:VspSdk=$sdk"
+    }
+    $params=@($generated,$dxc)
+    if($moe){
+        $matrixArgs+="/p:VspVulkanHeaders=$vkHeaders"
+        $params+=$glslc
+    }
+    & python (Join-Path $PSScriptRoot 'build-vsp-linalg.py') @params
+    if($LASTEXITCODE -ne 0){throw 'MoeSR shader build failed.'}
 }
 try {
     $buildProcess.PriorityClass='BelowNormal'
@@ -37,6 +51,10 @@ try {
 if($LASTEXITCODE -ne 0){throw 'Anime4K Fast Native build failed.'}
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 Copy-Item -LiteralPath "$NativeRoot/FFF.Native/x64/Release/FFF.Native.dll" -Destination $OutputDirectory -Force
-if($matrixArgs.Count){
+if($moe -and (Test-Path -LiteralPath "$generated/OpenNGU-AA-Medium-BestMatch-2x-SDR.vsrvk")){
+    New-Item -ItemType Directory "$OutputDirectory/shaders" -Force | Out-Null
+    Copy-Item -LiteralPath "$generated/OpenNGU-AA-Medium-BestMatch-2x-SDR.vsrvk" -Destination "$OutputDirectory/shaders" -Force
+}
+if($env:VSP_LINALG_DXC){
     Copy-Item -LiteralPath "$sdk/bin/x64/D3D12Core.dll" -Destination $OutputDirectory -Force
 }

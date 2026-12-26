@@ -55,6 +55,7 @@ public:
     bool setVrrPacing(bool enabled);
     bool setScalingAlgorithms(ThreeFpScalingAlgorithm upscale, ThreeFpScalingAlgorithm downscale);
     void setSecondaryScaling(int algorithm);
+    void setEnhancementMode(unsigned mode);
     bool setUpscaleShader(const QString &packagePath);
     bool setCustomShader(const QString &packagePath, int outputWidth = 0, int outputHeight = 0, bool linalg = false);
     bool setChromaAlgorithm(int algorithm);
@@ -107,6 +108,7 @@ private:
     bool antiRinging_ = false;
     QString outputFormat_;
     QString customShaderPath_, upscaleShaderPath_;
+    unsigned enhancementMode_ = 0;
     bool customShaderLinAlg_ = false;
     int customShaderWidth_ = 0, customShaderHeight_ = 0;
     quint64 subtitleSequence_ = 0;

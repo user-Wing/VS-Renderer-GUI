@@ -1,0 +1,175 @@
+diff --git a/FFF.Native/3FP/Api/PlayerApi.cpp b/FFF.Native/3FP/Api/PlayerApi.cpp
+--- a/FFF.Native/3FP/Api/PlayerApi.cpp
++++ b/FFF.Native/3FP/Api/PlayerApi.cpp
+@@ -844,6 +844,12 @@
+         : FFFResult::InvalidArgument;
+ }
+ 
++extern "C" __declspec(dllexport) FFFResult VSR3FP_SetEnhancementMode(FFF3FPHandle player, unsigned mode) noexcept {
++    if (!player || mode > 3) return FFFResult::InvalidArgument;
++    static_cast<PlayerSession*>(player)->SetEnhancementMode(mode);
++    return FFFResult::Success;
++}
++
+ extern "C" __declspec(dllexport) FFFResult VSR3FP_SetCustomShader(const FFF3FPHandle player,
+     const char* path, std::uint32_t width, std::uint32_t height) noexcept {
+     return player ? static_cast<PlayerSession*>(player)->SetCustomShader(path, width, height)
+diff --git a/FFF.Native/3FP/Core/PlayerSession.cpp b/FFF.Native/3FP/Core/PlayerSession.cpp
+--- a/FFF.Native/3FP/Core/PlayerSession.cpp
++++ b/FFF.Native/3FP/Core/PlayerSession.cpp
+@@ -937,6 +937,12 @@
+         toUnsigned(frame.dynamic.targetedDisplayNits);
+ }
+ 
++// AV2 is an extension of the shared FFmpeg build. Older SDKs have no AV_CODEC_ID_AV2.
++bool IsAv2(const AVCodecParameters* parameters) noexcept {
++    const auto* descriptor = avcodec_descriptor_get(parameters->codec_id);
++    return descriptor && std::strcmp(descriptor->name, "av2") == 0;
++}
++
+ bool ReadLeb128(const std::uint8_t* data, const std::size_t size,
+     std::size_t& offset, std::uint64_t& value) noexcept {
+     value = 0;
+@@ -7521,7 +7527,14 @@
+     }
+     const auto openResult = OpenLocalDemuxer(path, output, io, error, false, mergedExtents, avifInfo);
+     if (openResult != FFFResult::Success) return openResult;
+-    const auto result = avformat_find_stream_info(*output, nullptr);
++    std::vector<AVDictionary*> options;
++    for (unsigned i = 0; i < (*output)->nb_streams; ++i) {
++        if (!IsAv2((*output)->streams[i]->codecpar)) continue;
++        if (options.empty()) options.resize((*output)->nb_streams);
++        av_dict_set(&options[i], "strict", "-2", 0);
++    }
++    const auto result = avformat_find_stream_info(*output, options.empty() ? nullptr : options.data());
++    for (auto& option : options) av_dict_free(&option);
+     if (GetEnvironmentVariableW(L"FFF_OPEN_TRACE", nullptr, 0))
+         std::fprintf(stderr, "[open] find_stream_info result=%d pos=%lld probesize=%lld max_analyze=%lld\n",
+             result, static_cast<long long>(avio_tell((*output)->pb)),
+@@ -8048,6 +8061,8 @@
+         ? codecOverride
+         : video && stream->codecpar->codec_id == AV_CODEC_ID_AV1
+             ? avcodec_find_decoder_by_name("libdav1d") : nullptr;
++    const bool av2 = video && !hardwareRequested && IsAv2(stream->codecpar);
++    if (av2) codec = codecOverride ? codecOverride : avcodec_find_decoder_by_name("libdav2d");
+     if (hardwareRequested) selectedHardwareFormat = FindHardwareFormat(codec, deviceType);
+     if (codec == nullptr && !hardwareRequested)
+         codec = avcodec_find_decoder(stream->codecpar->codec_id);
+@@ -8078,6 +8093,12 @@
+         context->thread_count = static_cast<int>(SelectSoftwareDecoderThreads(
+             static_cast<std::uint32_t>(stream->codecpar->width),
+             static_cast<std::uint32_t>(stream->codecpar->height)));
++        // dav2d uses internal picture parallelism. The initial generic software
++        // tier is too small to keep a 4K AV2 stream ahead of the playback clock.
++        if (av2 && context->width >= 3840 && std::strcmp(codec->name, "libdav2d") == 0) {
++            context->thread_count = static_cast<int>(adaptiveThreadsEnabled_
++                ? std::min(DecoderThreadBudget(), threadLadderMax_) : DecoderThreadBudget());
++        }
+         // Exact HEVC seeks can traverse hundreds of dependent pictures. When a
+         // paused HD decoder is already being reopened, give that burst more
+         // workers within the configured CPU and memory budgets.
+@@ -8481,7 +8502,15 @@
+     const auto cpuLayout=video && !hardwareRequested && stream->codecpar->width>=7680 && stream->codecpar->height>=4320?
+         SoftwareDecoderCpuLayout(context->thread_count):SoftwareCpuLayout{};
+     const auto threadsBefore=cpuLayout.workers.empty()?std::vector<DWORD>{}:SoftwareProcessThreads();
++    if (av2) context->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
+     if (result >= 0) result = avcodec_open2(context, codec, nullptr);
++    if (result < 0 && av2 && !codecOverride && std::strcmp(codec->name, "libdav2d") == 0) {
++        if (const auto* avm = avcodec_find_decoder_by_name("libavm-av2")) {
++            FreeDecoderContext(&context);
++            return OpenDecoder(owner, index, video, output, hardwareDeviceType, hardwarePixelFormat,
++                false, avm, failureReason, decodeAdapterIndex);
++        }
++    }
+     if (result >= 0 && hardwareRequested && selectionFramesForLog != nullptr) {
+         const bool kept = context->hw_frames_ctx != nullptr &&
+             context->hw_frames_ctx->data == selectionFramesForLog->data;
+@@ -14182,8 +14211,21 @@
+         surfaceFormatRefreshPending_ = true;
+     }
+     auto* stream = format_->streams[videoStream_];
+-    const auto originalPts = frame->best_effort_timestamp == AV_NOPTS_VALUE
++    auto originalPts = frame->best_effort_timestamp == AV_NOPTS_VALUE
+         ? frame->pts : frame->best_effort_timestamp;
++    // Some AV2 temporal units return several pictures with the reference packet's
++    // old PTS. Keep valid timestamps and interpolate only duplicates/regressions.
++    if (IsAv2(stream->codecpar) && stream->avg_frame_rate.num > 0 && stream->avg_frame_rate.den > 0) {
++        if (av2Generation_ == snapshot_.timelineGeneration && originalPts <= av2LastPts_) {
++            originalPts = av2AnchorPts_ + av_rescale_q(++av2Missing_, av_inv_q(stream->avg_frame_rate), stream->time_base);
++            frame->pts = frame->best_effort_timestamp = originalPts;
++        } else if (originalPts != AV_NOPTS_VALUE) {
++            av2Generation_ = snapshot_.timelineGeneration;
++            av2AnchorPts_ = originalPts;
++            av2Missing_ = 0;
++        }
++        av2LastPts_ = originalPts;
++    }
+     std::int64_t duration = 0;
+     if (frame->duration > 0) {
+         duration = av_rescale_q(frame->duration, stream->time_base,
+@@ -17634,6 +17676,7 @@
+     // show it during the new media's first frames. DoClose never runs through
+     // RebuildMediaInfo, so this is the anti-leak site for every close path.
+     videoRenderer_.SetMediaFrameRateCeilingHz(0.0);
++    av2Generation_ = UINT64_MAX;
+     nextUntimedVideoPosition100ns_ = 0; draining_ = false;
+     demuxEnded_ = audioDecoderDrained_ = externalAudioDrained_ = audioClockFinished_ = false;
+     staticImage_ = false;
+diff --git a/FFF.Native/3FP/Core/PlayerSession.h b/FFF.Native/3FP/Core/PlayerSession.h
+--- a/FFF.Native/3FP/Core/PlayerSession.h
++++ b/FFF.Native/3FP/Core/PlayerSession.h
+@@ -373,6 +373,7 @@
+     // Re-present the last cached frame (host calls it after a child HWND resize).
+     FFFResult SetScalingAlgorithms(FFF3FPScalingAlgorithm, FFF3FPScalingAlgorithm) noexcept;
+     void ProcessingSize(std::uint32_t& width,std::uint32_t& height) noexcept {videoRenderer_.ProcessingSize(width,height);}
++    void SetEnhancementMode(unsigned mode) noexcept { videoRenderer_.SetEnhancementMode(mode); }
+     FFFResult SetUpscaleShader(const char* path) noexcept { return videoRenderer_.SetUpscaleShader(path); }
+     FFFResult SetCustomShader(const char*, std::uint32_t, std::uint32_t, bool linalg = false) noexcept;
+     FFFResult SubmitExternalVideoFrame(const FFF3FPExternalVideoFrame&) noexcept;
+@@ -1581,6 +1582,8 @@
+     std::atomic<std::uint64_t> videoDecode100ns_{ 0 };
+     std::atomic<std::uint64_t> demuxRead100ns_{ 0 };
+     std::int64_t nextUntimedVideoPosition100ns_;
++    std::uint64_t av2Generation_ = UINT64_MAX;
++    std::int64_t av2AnchorPts_ = 0, av2LastPts_ = 0, av2Missing_ = 0;
+     struct Av1FrameIndex;
+     std::unique_ptr<Av1FrameIndex> av1FrameIndex_;
+     std::optional<std::int64_t> IndexedAv1Timestamp(std::int64_t frame);
+diff --git a/FFF.Native/3FP/Render/VideoRenderer.cpp b/FFF.Native/3FP/Render/VideoRenderer.cpp
+--- a/FFF.Native/3FP/Render/VideoRenderer.cpp
++++ b/FFF.Native/3FP/Render/VideoRenderer.cpp
+@@ -11275,6 +11275,7 @@
+         context_->ClearRenderTargetView(target, black);
+         videoSuperResolutionActive_.store(false, std::memory_order_release);
+         videoTrueHdrActive_.store(false, std::memory_order_release);
++        customShader_.mode = anime4kFast_.mode = upscaleShader_.mode = enhancementMode_.load();
+         auto* input = customShader ? customShader_.input(device_, sourceWidth_, sourceHeight_)
+             : anime ? anime4kFast_.input(device_, sourceWidth_, sourceHeight_)
+                     : upscaleShader_.input(device_, sourceWidth_, sourceHeight_);
+@@ -12686,6 +12687,7 @@
+         }
+         // Redraw is asynchronous. Validate the replacement on the cached frame
+         // before committing it, so size/WHEN/binding failures keep the old shader.
++        candidate.mode = enhancementMode_.load();
+         if (candidate.active() && hasCachedVideo_ && device_ && context_) {
+             auto* input = candidate.input(device_, sourceWidth_, sourceHeight_);
+             const auto targetWidth = std::max(1u, lastDestWidth_.load());
+diff --git a/FFF.Native/3FP/Render/VideoRenderer.h b/FFF.Native/3FP/Render/VideoRenderer.h
+--- a/FFF.Native/3FP/Render/VideoRenderer.h
++++ b/FFF.Native/3FP/Render/VideoRenderer.h
+@@ -174,6 +174,7 @@
+         else if((upscaleAlgorithm_.load()&255u)>=9u && (upscaleAlgorithm_.load()&255u)<=14u){width=anime4kFast_.width();height=anime4kFast_.height();}
+         else {width=sourceWidth_;height=sourceHeight_;}
+     }
++    void SetEnhancementMode(unsigned mode) noexcept { enhancementMode_.store(mode); }
+     FFFResult SetUpscaleShader(const char* path) noexcept;
+     FFFResult SetCustomShader(const char*, std::uint32_t, std::uint32_t, bool linalg = false) noexcept;
+     NativeColorEngine colorEngine_;
+@@ -971,6 +972,7 @@
+     ID3D11PixelShader* timedTextPixelShader_;
+     ID3D11PixelShader* scalePixelShader_;
+     vsr::anime4k::Pipeline anime4kFast_;
++    std::atomic<unsigned> enhancementMode_{0};
+     vsr::shader::Pipeline customShader_, upscaleShader_;
+     ID3D11SamplerState* sampler_;
+     ID3D11SamplerState* pointSampler_;

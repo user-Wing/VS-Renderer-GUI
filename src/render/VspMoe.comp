@@ -1,0 +1,86 @@
+#version 460
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_control_flow_attributes : require
+#ifdef MATRIX
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#endif
+layout(binding=0,rgba16f) uniform readonly image2D inputRgb;
+layout(binding=1,rgba16f) uniform writeonly image2D outputRgb;
+layout(binding=2,std430) readonly buffer X {float16_t x[];};
+layout(binding=3,std430) writeonly buffer Y {float16_t y[];};
+#ifdef HEAD
+layout(binding=4,std430) readonly buffer Weight {vec4 kernel[];};
+#else
+layout(binding=4,std430) readonly buffer Weight {float16_t kernel[];};
+#endif
+layout(binding=5,std430) readonly buffer Param {float params[];};
+layout(push_constant) uniform Layer {uint offset, param;};
+const uint pitch=1922;
+#ifdef HEAD
+layout(local_size_x=16,local_size_y=8) in;
+shared vec3 patchRgb[54];
+void main(){
+    uint t=gl_LocalInvocationIndex,row=gl_WorkGroupID.y,first=gl_WorkGroupID.x*16;
+    if(t<54){
+        ivec2 q=ivec2(first+t%18,row+t/18)-1;
+        patchRgb[t]=all(greaterThanEqual(q,ivec2(0)))&&all(lessThan(q,ivec2(1920,1080)))?imageLoad(inputRgb,q).rgb:vec3(0);
+    }
+    barrier();
+    uint col=t/8,c=t%8;
+    vec4 v=kernel[27*8+c];
+    [[unroll]] for(uint k=0;k<9;k++){
+        vec3 a=patchRgb[col+k%3+18*(k/3)];
+        [[unroll]] for(uint i=0;i<3;i++) v+=a[i]*kernel[(k*3+i)*8+c];
+    }
+    v=max(v,vec4(0))+min(v,vec4(0))*kernel[28*8+c];
+    uint o=((row+1)*pitch+first+col+1)*32+c*4;
+    for(uint i=0;i<4;i++) y[o+i]=float16_t(v[i]);
+}
+#elif defined(MATRIX)
+#define A coopmat<float16_t,gl_ScopeSubgroup,16,16,gl_MatrixUseA>
+#define B coopmat<float16_t,gl_ScopeSubgroup,16,16,gl_MatrixUseB>
+#define D coopmat<float,gl_ScopeSubgroup,16,16,gl_MatrixUseAccumulator>
+#define H coopmat<float16_t,gl_ScopeSubgroup,16,16,gl_MatrixUseAccumulator>
+layout(local_size_x=32) in;
+void main(){
+    uint base=gl_WorkGroupID.y*4*pitch+gl_WorkGroupID.x*16;
+    const int groups=CHANNELS/16;
+    D sums[4][groups];
+    [[unroll]] for(int r=0;r<4;r++) [[unroll]] for(int j=0;j<groups;j++) sums[r][j]=D(0.);
+    [[unroll]] for(uint k=0;k<9;k++) [[unroll]] for(uint i=0;i<32;i+=16){
+        B b[groups];
+        [[unroll]] for(uint j=0;j<groups;j++)
+            coopMatLoad(b[j],kernel,offset+(k*32+i)*CHANNELS+j*16,CHANNELS,gl_CooperativeMatrixLayoutRowMajor);
+        [[unroll]] for(uint r=0;r<4;r++){
+            A a;
+            coopMatLoad(a,x,(base+(k/3+r)*pitch+k%3)*32+i,32,gl_CooperativeMatrixLayoutRowMajor);
+            [[unroll]] for(int j=0;j<groups;j++) sums[r][j]=coopMatMulAdd(a,b[j],sums[r][j]);
+        }
+    }
+    [[unroll]] for(uint j=0;j<groups;j++){
+        D bias,slope;
+        coopMatLoad(bias,params,param+j*16,32,gl_CooperativeMatrixLayoutRowMajor);
+#if CHANNELS==32
+        coopMatLoad(slope,params,param+16*32+j*16,32,gl_CooperativeMatrixLayoutRowMajor);
+#endif
+        [[unroll]] for(uint r=0;r<4;r++){
+            D v=sums[r][j]+bias;
+#if CHANNELS==32
+            for(int i=0;i<v.length();i++) v[i]=max(v[i],0.)+min(v[i],0.)*slope[i];
+#endif
+            coopMatStore(H(v),y,(base+(r+1)*pitch+1)*32+j*16,32,gl_CooperativeMatrixLayoutRowMajor);
+        }
+    }
+}
+#else
+layout(local_size_x=16,local_size_y=8) in;
+void main(){
+    uvec2 pos=gl_GlobalInvocationID.xy;
+    uint at=((pos.y+1)*pitch+pos.x+1)*32;
+    vec3 a=imageLoad(inputRgb,ivec2(pos)).rgb;
+    [[unroll]] for(uint i=0;i<4;i++)
+        imageStore(outputRgb,ivec2(pos*2+uvec2(i%2,i/2)),vec4(a+vec3(x[at+i],x[at+i+4],x[at+i+8]),1));
+}
+#endif

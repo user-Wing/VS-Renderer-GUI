@@ -43,3 +43,5 @@ patches/3fp-vsp-1.2.2-long-audio.patch text eol=lf -whitespace
 patches/3fp-io-pr77.patch text eol=lf -whitespace
 patches/3fp-vsp-1.2.3.patch text eol=lf -whitespace
 patches/3fp-vsp-1.2.4.patch text eol=lf -whitespace
+patches/3fp-vsp-1.2.7.patch text eol=lf -whitespace
+patches/3fp-vsp-1.2.7-render.patch text eol=lf -whitespace

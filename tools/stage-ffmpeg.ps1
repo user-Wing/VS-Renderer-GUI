@@ -1,5 +1,5 @@
 param(
-    [string]$SourceDirectory = '.deps/ffmpeg-enhanced/10-full-shared-svt420fix-20261115-release',
+    [string]$SourceDirectory = '.deps/ffmpeg-enhanced/11-full-shared-win64',
     [string[]]$OutputDirectory = @('build/mingw-release', 'dist/VS-GUI-Full')
 )
 $ErrorActionPreference = 'Stop'
@@ -29,7 +29,9 @@ foreach ($directory in $OutputDirectory) {
         Move-Item -LiteralPath $resolvedRuntime -Destination (Join-Path $backup 'cli')
     }
     New-Item -ItemType Directory -Path $runtime -Force | Out-Null
-    Copy-Item -LiteralPath (Join-Path $source 'README.md') -Destination $runtime -Force
+    if (Test-Path -LiteralPath (Join-Path $source 'README.md')) {
+        Copy-Item -LiteralPath (Join-Path $source 'README.md') -Destination $runtime -Force
+    }
     New-Item -ItemType Directory -Path (Join-Path $runtime 'build-info') -Force | Out-Null
     foreach ($name in @('manifest.json','config.mak','build-full09.sh','build-full10.sh','resume-ffmpeg.sh','subsampling-initialization.patch','source-identity.json','package_release.py','result.json','release-size-and-pe.json')) {
         $info = Join-Path $source "build-info/$name"

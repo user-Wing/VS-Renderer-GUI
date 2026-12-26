@@ -114,8 +114,8 @@ Cube 通过 Renderer 的普通滤镜节点和 Player 右键菜单使用。`CubeL
 | Agent Node/npm/MCP | Node 24.19.0、npm 11.17.0、MCP client/core 2.4.0；`stage-agent-runtime.ps1`固定生产包到`tools/agent`，JSONL桥提供stdio/Streamable HTTP | 缺少组件时MCP设置可安装/修复；模型对话与内置软件工具独立，许可与完整性见运行时`components.json` |
 | VapourSynth / Python | VS API4 / R83RC1；构建和 stage 脚本，`update-vapoursynth-runtime.py` 锁定哈希 | VS 链不可用；直通路径独立 |
 | VS 插件 | BM3D 11.0、BM3Dvk2 1.0、BestSource 22；其余随运行时保留 | 对应滤镜不可用；不能用 API3 DLL 替代 |
-| FFF.Native | API20，FFF_Project `9e4fb19` 加 #82、#83、#84，应用 `3fp-vsp-1.2.4.patch`。snapshot v23 / 608 字节，外部帧 v2 / 240 字节，动态 C ABI | 缺失时无法原生播放。声航在适配层禁用，不部署其模块。 |
-| FFmpeg | full09＋SVT420修正发行版（2026-11-15），AVX2；shared ABI：63/63/61/7/10/12，来源哈希见 `tools/ffmpeg-source.json`；编译原生VS源需设置 `VSR_FFMPEG_ROOT` | 相应解码/导出失败，单文件启动器先检查组件；SDK缺失时CMake明确失败 |
+| FFF.Native | API20，FFF_Project `9e4fb19` 加 #82、#83、#84，依次应用 `3fp-vsp-1.2.4.patch`、`3fp-vsp-1.2.7.patch`、`3fp-vsp-1.2.7-render.patch`。snapshot v23 / 608 字节，外部帧 v2 / 240 字节，动态 C ABI | 缺失时无法原生播放。声航在适配层禁用，不部署其模块。 |
+| FFmpeg | full11，带 libdav2d 和 libavm-av2；shared ABI：63/63/61/7/10/12，来源哈希见 `tools/ffmpeg-source.json`；编译原生VS源需设置 `VSR_FFMPEG_ROOT` | 相应解码/导出失败，单文件启动器先检查组件；SDK缺失时CMake明确失败 |
 | CodecScope | 固定为博客使用的 `66fbf0e`，由 `tools/stage-codecscope.ps1` 编译；Full 在 `tools/codecscope` 附带独立解析器、GPLv2 许可与对应源码 | 保留 FFprobe 的媒体信息与 FFmpeg 支持的头部追踪 |
 | GLSL / RIFE | 随包 shader 与 NCNN 模型，`stage-shaders.ps1` / `install-analysis-plugins.ps1` | 相应增强不可用；RIFE 需要 Vulkan |
 | GLSL 转换组件 | `tools/shader-tools/` 中的 glslc、SPIRV-Cross 及配套依赖，由 `tools/stage-shader-tools.py` 整理；HLSL 用 D3DCompiler 编译 | 缺失时不能导入 GLSL；原生 HLSL 不调用 GLSL 转换工具，逐帧播放仅执行已编译字节码 |
@@ -176,7 +176,7 @@ Full 和单文件运行目录均将 `D3D12Core.dll` 放在 `FFF.Native.dll` 旁�
 
 ## 10. 当前状态
 
-当前源码版本 **1.2.6**。插件接口由 `tools/vs-catalog.json` 定义。`merge` 和 `handled` 将额外参数并入专用节点，`modeOf` 指向已登记的同名工具，`samples` 保存可选值与显示说明。`FilterCatalog` 保留旧 ID，列表只展示 `listed` 项。`FilterGraph::setMode` 保留实例及兼容参数，`ParameterEditor` 负责选择和输入，`VpyScriptBuilder` 负责按类型输出。
+当前源码版本 **1.2.7**。插件接口由 `tools/vs-catalog.json` 定义。`merge` 和 `handled` 将额外参数并入专用节点，`modeOf` 指向已登记的同名工具，`samples` 保存可选值与显示说明。`FilterCatalog` 保留旧 ID，列表只展示 `listed` 项。`FilterGraph::setMode` 保留实例及兼容参数，`ParameterEditor` 负责选择和输入，`VpyScriptBuilder` 负责按类型输出。
 
 `tools/stage-vs-catalog.py` 按 `vs-extensions.json` 的哈希和成员清单部署到内置 Python。插件放在 `vapoursynth/extra`，生成的 VPY 按需加载，避免启动时初始化全部 GPU 依赖。新增节点须用随包运行时确认参数签名和真实出帧；覆盖清单见 [docs/vs-plugins.md](docs/vs-plugins.md)。
 
@@ -189,6 +189,10 @@ VSR 与两种 VSP 共用 `src/ui/FfmpegVersionsPage.cpp`，分别由 `MainWindow
 本地 1.2.1 Full 已部署至 `dist/VS-GUI-Full/`，这是桌面 Renderer 和 Player 快捷方式使用的目录。公开教程、论坛发布、Cube 和 Explorer 缩略图的验收见 [版本测试台账](development/validation.md)。
 
 本地原生内核以主线 `5efa9fc` 和 IO PR #77 为基线，固定检出、补丁和构建步骤见 [原生内核构建](docs/native-api20-build.md)。RAW 图片通过 LibRaw 开发为 16 位 RGB。
+
+VSP 的 `render/mode` 由 `PlayerSettings.cpp` 写入，`PlayerWindow.cpp` 经 3FP 扩展导出选择内置增强后端。`src/render/VspGraphics.inc` 负责 Vulkan 图形通道，`VspMoe.cpp` 负责 MoeSR。auto 优先 Vulkan，失败回退 D3D11。AV2 在 `3fp-vsp-1.2.7-render.patch` 中走软件解码，调整重复 PTS，跳转时重置。单文件版需外置 full11 或同等解码器。构建见 [Native](docs/native-api20-build.md)。
+
+VSP 续播和跳转由 `src/player/PlayerWindow.cpp` 调用 3FP。硬解等待关键帧时，`patches/3fp-vsp-1.2.7.patch` 复用 AV1 包解析，检查序列头和首个帧头，避免丢弃以隐藏关键帧开头的包。终止性错误由 `src/player/PlayerFailure.cpp` 展示并按需保存，普通提示仍走底栏。
 
 VSP Native 的安全/生命周期修复、可恢复丢帧和预算策略在 `patches/3fp-vsp-1.2.4.patch`；GUI 预测与失败重试入口为 `src/player/PlayerDecodeBuffer.cpp`。预算零值、缩容驻留、旧 DLL 降级、可信外部帧契约及隔离回归命令见 [Native 构建指南](docs/native-api20-build.md#native-安全与缓冲契约)。构建候选不自动更新安装目录。
 

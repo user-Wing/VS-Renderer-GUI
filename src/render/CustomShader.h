@@ -13,6 +13,9 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#ifdef VSP_MOE
+#include "VspMoe.h"
+#endif
 #ifdef VSP_LINALG
 #include "VspLinAlg.h"
 #endif
@@ -38,6 +41,10 @@ class Pipeline {
     Surface* processed_=nullptr;
     unsigned outputWidth_=0,outputHeight_=0;
     std::string error_;
+#ifdef VSP_MOE
+    vsr::moe::Filter moe_;
+    vsr::moe::ShaderFilter graphics_;
+#endif
 #ifdef VSP_LINALG
     vsr::linalg::Filter matrix_;
 #endif
@@ -93,9 +100,14 @@ float4 merge(float2 uv:TEXCOORD0):SV_Target{float4 c=tex.SampleLevel(smp,uv,0);f
         if(stack.size()!=1)return false;value=stack.back();return true;
     }
 public:
+    unsigned mode=0;
     bool active() const{return !passes_.empty();}
     const std::string& error() const{return error_;}
     void reset(){
+#ifdef VSP_MOE
+        moe_={nullptr,moe_.matched,false};
+        graphics_.graph.reset();graphics_.failed=false;
+#endif
 #ifdef VSP_LINALG
         matrix_={nullptr,false,matrix_.model};
 #endif
@@ -124,6 +136,10 @@ public:
         if(!valid || at!=bytes.size()){error_="Invalid custom shader package format.";return false;}
 #ifdef VSP_LINALG
         if(linalg) next.matrix_.identify(bytes.data()+12,bytes.size()-12,count);
+#endif
+#ifdef VSP_MOE
+        next.moe_.identify(bytes.data()+12,bytes.size()-12,count);
+        next.graphics_.identify(bytes.data()+12,bytes.size()-12,count,path);
 #endif
         next.outputWidth_=width;next.outputHeight_=height;
         if(device && !next.initialize(device)){error_=next.error_;return false;}
@@ -155,6 +171,22 @@ public:
                 auto& s=surfaces_[last];
                 if(surface(s,input.width*scale,input.height*scale) && matrix_.run(context,input.texture.Get(),s.texture.Get())){
                     saved["MAIN"]=&s;i=last;continue;
+                }
+            }
+#endif
+#ifdef VSP_MOE
+            unsigned vw=0,vh=0;
+            if(i==0 && graphics_.prepare(context,mode,input.width,input.height,targetWidth,targetHeight,vw,vh)){
+                const auto last=graphics_.passes-1;
+                auto& s=surfaces_[last];
+                if(surface(s,vw,vh) && graphics_.run(context,input.texture.Get(),s.texture.Get())){
+                    saved["MAIN"]=&s;i=last;continue;
+                }
+            }
+            if(i==0 && moe_.matched && !moe_.failed && input.width==1920 && input.height==1080){
+                auto& s=surfaces_[51];
+                if(surface(s,3840,2160) && moe_.run(context,input.texture.Get(),s.texture.Get(),mode)){
+                    saved["MAIN"]=&s;i=51;continue;
                 }
             }
 #endif

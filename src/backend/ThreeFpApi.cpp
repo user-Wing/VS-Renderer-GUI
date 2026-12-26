@@ -148,6 +148,11 @@ ThreeFpResult ThreeFpApi::setCustomShader(void *h,const char *path,int width,int
     const auto call=reinterpret_cast<Fn>(library_.resolve("VSR3FP_SetCustomShader"));
     return call?call(h,path,std::uint32_t(width),std::uint32_t(height)):ThreeFpResult::NotSupported;
 }
+ThreeFpResult ThreeFpApi::setEnhancementMode(void *handle, unsigned mode) const {
+    using Fn=ThreeFpResult(*)(void*,unsigned);
+    const auto set=reinterpret_cast<Fn>(library_.resolve("VSR3FP_SetEnhancementMode"));
+    return set?set(handle,mode):ThreeFpResult::NotSupported;
+}
 ThreeFpResult ThreeFpApi::setUpscaleShader(void *handle, const char *path) const {
     using Fn=ThreeFpResult(*)(void *,const char *);
     if(!available())return ThreeFpResult::NativeFailure;

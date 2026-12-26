@@ -409,9 +409,19 @@ void PlayerWindow::showSettings() {
     auto *interpolationHeading=new QLabel(tr("补帧自动切换档位"),&dialog);render->addRow(interpolationHeading);render->addRow(interpolationStages);
     auto *animeInfo=new QLabel(tr("单击列表选择起始档位；勾选参与自动降载，D3D11 必选。补帧按各行勾选顺序降载。\n分辨率≥2160p时，禁用内置Anime4k滤镜。手动启用请使用自定义Vapoursynth预设。"),&dialog);animeInfo->setWordWrap(true);render->addRow(animeInfo);
     auto *antiring=new QCheckBox(tr("Anti-ringing · relaxed(仅 Jinc，强度 0.5)"),&dialog);antiring->setChecked(settings_->value("render/antiring",true).toBool());render->addRow(antiring);
-    auto *renderInfo=new QLabel(tr("VS模式: VPY 实时滤镜及原生 D3D11 呈现。\nVS模式默认放大/缩小采用 Jinc，同尺寸跳过缩放。\n抗振铃采用开放的局部范围约束。\nmadVR模式: 加载可选 madVR64.ax，处理设置交给 madVR; VS 预设不生效。\n1.1.2起，MadVR私有NGU Anti-Alias已使用原创OpenNGU接入，MadVR不再内置。"),&dialog);renderInfo->setWordWrap(true);auto *rendererHint=new QLabel(tr("ⓘ"),&dialog);rendererHint->setObjectName("playerRendererHint");rendererHint->setToolTip(renderInfo->text());rendererHint->setFixedWidth(24);render->removeWidget(renderer);auto *rendererRow=new QWidget(&dialog);auto *rendererLayout=new QHBoxLayout(rendererRow);rendererLayout->setContentsMargins(0,0,0,0);rendererLayout->addWidget(rendererHint);rendererLayout->addWidget(renderer,1);render->setWidget(0,QFormLayout::FieldRole,rendererRow);renderInfo->hide();
+    auto *renderInfo=new QLabel(tr("VS模式: VPY 实时滤镜及原生 D3D11 呈现。\nVS模式默认放大/缩小采用 Jinc，同尺寸跳过缩放。\n抗振铃采用开放的局部范围约束。\nmadVR模式: 加载可选 madVR64.ax，处理设置交给 madVR; VS 预设不生效。\n1.1.2起，MadVR私有NGU Anti-Alias已使用原创OpenNGU接入，MadVR不再内置。"),&dialog);renderInfo->setWordWrap(true);auto *rendererHint=new QLabel(tr("ⓘ"),&dialog);rendererHint->setObjectName("playerRendererHint");rendererHint->setToolTip(renderInfo->text());rendererHint->setFixedWidth(24);render->removeWidget(renderer);auto *rendererRow=new QWidget(&dialog);auto *rendererLayout=new QHBoxLayout(rendererRow);rendererLayout->setContentsMargins(0,0,0,0);rendererLayout->addWidget(rendererHint);rendererLayout->addWidget(renderer,1);
+    renderer->setObjectName("playerVideoRenderer");
+    auto *renderModeLabel=new QLabel(tr("渲染模式"),rendererRow);
+    auto *renderMode=new QComboBox(rendererRow);
+    renderMode->setObjectName("playerRenderMode");
+    renderMode->addItems({"auto","Vulkan","D3D11","D3D12 LinAlg (experimental)"});
+    renderMode->setCurrentIndex(std::clamp(settings_->value("render/mode",0).toInt(),0,3));
+    renderMode->setToolTip(tr("内置增强优先使用 Vulkan，不可用时回退到 D3D11。D3D12 LinAlg 仅加速 1080p MoeSR-50K。"));
+    rendererLayout->addWidget(renderModeLabel);
+    rendererLayout->addWidget(renderMode);
+    render->setWidget(0,QFormLayout::FieldRole,rendererRow);renderInfo->hide();
 #ifdef VSR_LITE_PLAYER
-    renderer->clear();renderer->addItem("D3D11");
+    renderer->clear();renderer->addItem("VS");
     core->setEnabled(false);audioCore->setEnabled(false);
     decodeInfo->setText(tr("3FP 原生解码与显示，支持 D3D11 硬解和 FFmpeg 软解。"));
     output->setItemText(0,tr("保持原生输出(默认)"));
@@ -522,9 +532,15 @@ void PlayerWindow::showSettings() {
     auto *d3d12 = new QCheckBox(tr("D3D12 硬件解码与呈现"), &dialog);
     d3d12->setChecked(settings_->value("experimental/d3d12", false).toBool());
     experimental->addRow(d3d12);
-    auto *linalg = new QCheckBox(tr("D3D12 Linalg 加速 (MoeSR-50K only)"), &dialog);
-    linalg->setChecked(settings_->value("experimental/d3d12LinAlg", false).toBool());
-    experimental->addRow(linalg);
+    const auto updateRenderMode=[&] {
+        const bool vs=renderer->currentText()=="VS";
+        renderModeLabel->setVisible(vs);
+        renderMode->setVisible(vs);
+        d3d12->setEnabled(vs && renderMode->currentIndex()==0);
+    };
+    connect(renderer,&QComboBox::currentTextChanged,&dialog,updateRenderMode);
+    connect(renderMode,&QComboBox::currentIndexChanged,&dialog,updateRenderMode);
+    updateRenderMode();
     categories->addItem(tr("关于"));page()->addRow(aboutLabel("VS Player",&dialog));
     const int requestedPage=property("settingsPage").isValid()?property("settingsPage").toInt():0;setProperty("settingsPage",QVariant());categories->setCurrentRow(qBound(0,requestedPage,categories->count()-1));
     auto *footer=new QHBoxLayout;auto *load=new QPushButton(tr("加载预设…"),&dialog);load->setObjectName("playerLoadSettings");auto *save=new QPushButton(tr("保存预设…"),&dialog);save->setObjectName("playerSaveSettings");footer->addWidget(load);footer->addWidget(save);footer->addStretch();
@@ -545,7 +561,7 @@ void PlayerWindow::showSettings() {
         settings_->setValue("shortcuts/rowCount",saved);
         settings_->setValue("theme/fontScale",fontScale->value());
         settings_->setValue("subtitle/naturalPgs", naturalPgs->isChecked());
-        settings_->setValue("experimental/d3d12LinAlg",linalg->isChecked());
+        settings_->setValue("render/mode",renderMode->currentIndex());
 #ifdef VSR_LITE_PLAYER
         settings_->setValue("basic/autoCheckUpdates",autoCheck->isChecked());
 #endif

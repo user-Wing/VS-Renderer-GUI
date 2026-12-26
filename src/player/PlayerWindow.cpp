@@ -434,9 +434,10 @@ bool PlayerWindow::useD3D12() const {
     const int stage=fixedAnimeStage();
     const bool shaderPreset=profile()=="Anime" && stage!=4 && stage!=5;
     return direct_ && !minimalMode_ && !shaderPreset && customShaderPackage_.isEmpty()
-        && settings_->value("experimental/d3d12",false).toBool();
+        && settings_->value("render/mode",0).toUInt()==0 && settings_->value("experimental/d3d12",false).toBool();
 }
 bool PlayerWindow::openMedia() {
+    playbackFailureShown_=false;
     lav_.reset();
 #ifdef VSR_LITE_PLAYER
     setDirectMode(true, false);
@@ -446,11 +447,11 @@ bool PlayerWindow::openMedia() {
         playerAudioExtensions().contains(QFileInfo(source_).suffix().toLower()))), false);
 #endif
     applyScaling();
-    if(!clock_->setD3D12(useD3D12())) {setError(clock_->lastError());return false;}
+    if(!clock_->setD3D12(useD3D12())) {showPlaybackFailure(clock_->snapshot(),clock_->lastError());return false;}
     clock_->setClockOnly(minimalMode_ || audioMode_ || (!direct_ && !madvrMode()));
     const bool nativeAudio=settings_->value("audio/renderer","3FP").toString()!="DirectShow";
-    if(!clock_->setAudioOutput(nativeAudio?settings_->value("audio/endpoint").toString():QString(),nativeAudio && settings_->value("audio/exclusive",false).toBool())) {setError(clock_->lastError());return false;}
-    if (!clock_->openFile(mediaInput_)) { setError(clock_->lastError()); return false; }
+    if(!clock_->setAudioOutput(nativeAudio?settings_->value("audio/endpoint").toString():QString(),nativeAudio && settings_->value("audio/exclusive",false).toBool())) {showPlaybackFailure(clock_->snapshot(),clock_->lastError());return false;}
+    if (!clock_->openFile(mediaInput_)) { showPlaybackFailure(clock_->snapshot(),clock_->lastError()); return false; }
     applyBlurayMetadata();
     lavVideo_ = !minimalMode_ && !audioMode_ && !networkSource() && (madvrMode() || (!direct_ && settings_->value("decode/video",settings_->value("player/core","3FP")).toString()=="LAV"));
     lavAudio_ = QFileInfo(source_).suffix().compare("mpls",Qt::CaseInsensitive)!=0 && !networkSource() && settings_->value("audio/renderer","3FP").toString()=="DirectShow" && speed_==1;
@@ -677,6 +678,9 @@ void PlayerWindow::seekTime(qint64 time, bool relative) {
     keyframeClockPending_=false;
     if(discMenu_ && discMenu_->active()){if(!discMenu_->programme().value("menu").toBool())discMenu_->seek(time);return;}
     if(imageMode_)return;
+    // A seek sent during asynchronous open is rejected by 3FP. Defer it until
+    // the stream is ready so no pending UI target can block the first Play.
+    if(direct_ && !lav_ && !positionRestored_){settingsPosition_=qMax<qint64>(0,time);return;}
     frameJumpTarget_=-1;
     if(!direct_ && !lav_ && playing_){togglePlayback();autoPlay_=true;}
     stopDiscIndexing();
@@ -691,7 +695,11 @@ void PlayerWindow::seekTime(qint64 time, bool relative) {
     }
     seekPresented_=outputSnapshot().presentedVideoFrames;
     if (lav_) { lav_->seek(time); clock_->seek(time); requested_ = lastFrame_ = -1; }
-    else { generation_ = snap.timelineGeneration; seekPending_ = clock_->seek(time); }
+    else {
+        generation_ = snap.timelineGeneration;
+        seekPending_ = clock_->seek(time);
+        if(!seekPending_)seekUiTarget_=-1;
+    }
 }
 void PlayerWindow::seekFrame(qint64 frame) {
     if (clip_.fpsNumerator <= 0 || !ready_) return;
@@ -828,18 +836,22 @@ void PlayerWindow::updateState() {
     const bool keyCompleted=keyframeClockPending_ && !clock_->keyframeStepsPending().value_or(true);
     if(keyCompleted)keyframeClockPending_=false;
     const auto snap = clock_->snapshot();
-    if(snap.state==ThreeFpState::Failed && direct_ && !customShaderPackage_.isEmpty() && !hlslFailed_){
+    if(snap.state==ThreeFpState::Failed){
+        if(playbackFailureShown_)return;
+        const auto error=clock_->lastError();
+        const bool customFailure=error.contains("Custom HLSL",Qt::CaseInsensitive) || error.contains("custom shader",Qt::CaseInsensitive);
+        if(!direct_ || customShaderPackage_.isEmpty() || hlslFailed_ || !customFailure){
+            showPlaybackFailure(snap,error);
+            return;
+        }
         const auto at=qMax<qint64>(0,snap.position100ns);const bool resume=playing_ || autoPlay_;
-        hlslFailed_=true;hlslFallback_=tr("当前视频不兼容，已停用自定义 HLSL：%1").arg(clock_->lastError());
+        hlslFailed_=true;hlslFallback_=tr("当前视频不兼容，已停用自定义 HLSL：%1").arg(error);
         if(!externalAudio_.isEmpty())pendingExternalAudio_=externalAudio_;
         pendingAudioStream_=pendingExternalAudio_.isEmpty() && snap.selectedAudioStream>=0?snap.selectedAudioStream:-2;externalAudio_.clear();
         clock_->setCustomShader({});applyScaling();
-        if(!clock_->openFile(mediaInput_)){setError(clock_->lastError());autoPlay_=playing_=false;return;}
+        if(!clock_->openFile(mediaInput_)){showPlaybackFailure(clock_->snapshot(),clock_->lastError());return;}
         resumeAt_=at;autoPlay_=resume;playing_=false;ready_=true;rateApplied_=false;setError(hlslFallback_);return;
     }
-#ifndef VSR_LITE_PLAYER
-    if(snap.state==ThreeFpState::Failed && nativeAnime_ && !hlslFailed_){hlslFailed_=true;hlslFallback_=tr("此内置档位需要原生 SDR HLSL 路径。")+QStringLiteral(" · D3D11");refreshScript();return;}
-#endif
     if(!pendingExternalAudio_.isEmpty() && (snap.state==ThreeFpState::Ready || snap.state==ThreeFpState::Playing || snap.state==ThreeFpState::Paused)){const auto path=pendingExternalAudio_;pendingExternalAudio_.clear();attachAudio(path);}
     if(direct_ && resumeAt_>=0 && (snap.state==ThreeFpState::Ready || snap.state==ThreeFpState::Paused || snap.state==ThreeFpState::Playing)) {const auto stored=resumeAt_;resumeAt_=-1;seekTime(stored);}
     if (snap.state == ThreeFpState::Ready && !rateApplied_) { rateApplied_ = true; clock_->setPlaybackRate(speed_); }

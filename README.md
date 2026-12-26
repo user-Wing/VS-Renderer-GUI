@@ -1,10 +1,14 @@
 # VS Renderer / VS Player / VS Cap
 
-![源码版本 1.2.6](https://img.shields.io/badge/source-1.2.6-blue) ![Windows x64](https://img.shields.io/badge/platform-Windows_x64-blue) ![MIT](https://img.shields.io/badge/license-MIT-green)
+![源码版本 1.2.7](https://img.shields.io/badge/source-1.2.7-blue) ![Windows x64](https://img.shields.io/badge/platform-Windows_x64-blue) ![MIT](https://img.shields.io/badge/license-MIT-green)
 
 Windows 上的视频处理与播放工具，基于 C++20 / Qt Widgets：用 **VS Renderer** 编排 VapourSynth 滤镜、比较画面并导出，用 **VS Player** 播放视频、音频和图片（含 LibRaw 相机 RAW），用 **VSCap** 截图与标注。
 
 [下载便携包](https://github.com/user-Wing/VS-Renderer-GUI/releases) · [ModelScope 下载源](https://modelscope.cn/datasets/ARXChem/Software-List/tree/master/VS-GUI) · [Renderer操作指南](https://www1.arxchem.top/docs/9-vs-renderer-vapoursynth) ·[Player操作指南](https://www1.arxchem.top/docs/8-vs-player-windows) · [更新日志](changelog.md)
+
+**1.2.7** 支持 AV2 视频，完整版已带解码器。使用 VS 渲染器时，「渲染模式」默认优先 Vulkan，也可选择 D3D11 或实验性 D3D12 LinAlg。[播放设置与兼容条件](docs/player.md#av2-与渲染模式)
+
+遇到 3FP 播放中断时，可在错误窗口查看原因并选择「保存日志…」。反馈前请检查日志中的文件名与错误详情，见[播放故障排查](docs/player.md#播放失败与日志)。
 
 QQ交流群：1054097956
 

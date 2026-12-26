@@ -290,6 +290,7 @@ public:
     ThreeFpResult setViewTransform(void *handle, float zoom, float panX, float panY) const;
     ThreeFpResult setScalingAlgorithms(void *handle, ThreeFpScalingAlgorithm upscale,
                                        ThreeFpScalingAlgorithm downscale) const;
+    ThreeFpResult setEnhancementMode(void *handle, unsigned mode) const;
     ThreeFpResult setUpscaleShader(void *handle, const char *path) const;
     ThreeFpResult setCustomShader(void *handle, const char *packagePath, int width, int height, bool linalg) const;
     ThreeFpResult snapshot(void *handle, ThreeFpSnapshot *snapshot) const;

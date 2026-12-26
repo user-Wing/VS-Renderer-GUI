@@ -50,6 +50,7 @@ bool ThreeFpPlayer::createSession()
 
     if (!check(api_.create(&configuration, &handle_), QStringLiteral("创建 3FP 会话")))
         return false;
+    if (enhancementMode_) api_.setEnhancementMode(handle_,enhancementMode_);
     if (d3d12_ && !check(api_.setRenderBackend(handle_, true), QStringLiteral("D3D12"))) return false;
     audioOutputPending_=true;
     if(clockOnly_)api_.setClockOnly(handle_,true);
@@ -248,6 +249,11 @@ bool ThreeFpPlayer::setChromaAlgorithm(int algorithm)
 
 void ThreeFpPlayer::setSecondaryScaling(int algorithm) {
     secondaryScaling_=algorithm==15?15:std::clamp(algorithm,-1,8);
+}
+void ThreeFpPlayer::setEnhancementMode(unsigned mode) {
+    if(mode==enhancementMode_)return;
+    enhancementMode_=mode;
+    if(handle_)api_.setEnhancementMode(handle_,mode);
 }
 bool ThreeFpPlayer::setUpscaleShader(const QString &path) {
     if(path==upscaleShaderPath_)return true;

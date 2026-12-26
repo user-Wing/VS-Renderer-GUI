@@ -176,6 +176,8 @@ private:
     void updateAudioInfo(const QJsonObject &audio, quint64 bitRate);
     void nextFile(int direction);
     void setError(const QString &message);
+    void showPlaybackFailure(const ThreeFpSnapshot &snap, QString error);
+    bool playbackFailureShown_ = false;
     void showStatus(const QString &message);
     QTimer *statusTimer_=nullptr;
     QString lastStatus_;

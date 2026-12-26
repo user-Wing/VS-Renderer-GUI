@@ -4,7 +4,7 @@ Qt构建新原生VS源时，用 `cmake -S . -B build/mingw-release -DVSR_FFMPEG_
 
 2026-11-14 色彩续修沿用固定248cb9b及更新的汇总补丁，标准脚本额外复制`FrameColorMetadata.h`；通用/SDR字节码必须完整重生成。外部帧v2为240字节，v1的112字节前缀保留，通过可选查询协商版本。GUI同时构建`vsr-source.dll`，Full部署不可遗漏；验证与限制见 [色彩修复](../development/color-fix-20261114.md)。
 
-## 1.2.4 当前基线
+## 1.2.7 当前基线
 
 在独立的 [FFF_Project](https://github.com/Lake1059/FFF_Project) 检出中合并三个固定提交。保留 #83 源码，VSP/VSR 禁用声航，不复制授权音频模块或 HRTF 资产。#84 提供的工具不进入播放器。
 
@@ -17,11 +17,13 @@ git merge --no-ff --no-edit ec892d00546dce8903448ec9af58a6479c553998
 git rev-parse 'HEAD^{tree}'
 ```
 
-应得到 `bf9651bb2b21070332b409bafb0266e91dd4aa5c`。在本库运行 `tools/build-native-api20.ps1`，它校验合并树并应用 `patches/3fp-vsp-1.2.4.patch`。沿用 1.2.3 的 ffmpeg、vcpkg_installed 与 libraw 目录，使用带 `AVStreamGroup::nb_streams` 的 FFmpeg 63 和 bluray-3.dll。IAMF 需按下文重建。构建命令示例见下文，原版 FFF.Native.dll 缺少 VSP 外部帧和着色器接口。
+应得到 `bf9651bb2b21070332b409bafb0266e91dd4aa5c`。在本库运行 `tools/build-native-api20.ps1`，它校验合并树并依次应用 `patches/3fp-vsp-1.2.4.patch`、`patches/3fp-vsp-1.2.7.patch` 和 `patches/3fp-vsp-1.2.7-render.patch`。最后一份补丁增加 AV2 软件解码和渲染模式接口，第二份修复 AV1 隐藏关键帧识别，并在发布失败状态前记录操作、错误码和原因。沿用 1.2.3 的 ffmpeg、vcpkg_installed 与 libraw 目录，使用带 `AVStreamGroup::nb_streams` 的 FFmpeg 63 和 bluray-3.dll。IAMF 需按下文重建。构建命令示例见下文，原版 FFF.Native.dll 缺少 VSP 外部帧和着色器接口。
+
+构建 Vulkan 路径需要 `.deps/vulkan-headers/include/vulkan/vulkan_raii.hpp` 及 `VSP_GLSLC` 指向的 glslc，默认使用 Full 内的 `tools/shader-tools/glslc.exe`。脚本调用 `tools/build-vsp-vulkan.py` 和 `tests/performance/shader-bench/graph.py` 预编译内置图形通道，缺依赖时仍可构建 D3D11。OpenNGU 只在本地提供模型时生成额外的 `.vsrvk`，随对应着色器部署。播放 AV2 需要 full11 共享库，来源见 `tools/ffmpeg-source.json`。
 
 要包含 MoeSR 矩阵路径，先将 `VSP_LINALG_DXC` 指向 Microsoft.Direct3D.DXC 1.10.2611.19 的 x64 dxc.exe，将 `VSP_LINALG_SDK` 指向 Microsoft.Direct3D.D3D12 1.621.0 的 `build/native`。`tools/build-vsp-linalg.py` 验证内置权重和包的 SHA-256，生成 SM 6.10 内核。将输出的 x64 `D3D12Core.dll` 和 `FFF.Native.dll` 放在播放器 EXE 同一目录，单文件版将两者置于运行时暂存目录根层。省略这两个变量时仍可构建常规内核。
 
-通过设置页启用，检查运行日志中的 `[LinAlg]` 设备、矩阵能力与已完成围栏。适配器必须支持 Wave32 和原生 FP16 乘加、FP32 累积。HLSL 阶段继续使用 D3D11 共享画面，Anime4K 不启用矩阵计算。
+通过 VS 渲染模式选择 D3D12 LinAlg (experimental)，检查运行日志中的 `[LinAlg]` 设备、矩阵能力与已完成围栏。适配器必须支持 Wave32 和原生 FP16 乘加、FP32 累积。HLSL 阶段继续使用 D3D11 共享画面，Anime4K 不启用矩阵计算。
 
 矩阵计算的新增运行库只有 Agility SDK 1.621.0 的 `D3D12Core.dll`。编译好的 DXIL 和矩阵权重已嵌入 `FFF.Native.dll`。保留播放器内置的 MoeSR-50K 着色器包和原有依赖。运行时无需另装 DXC、SDK、调试层或外置模型。单文件版解包到启动器旁的临时目录，仍按原约定查找外部 FFmpeg 共享版。
 

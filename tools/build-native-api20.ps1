@@ -15,14 +15,20 @@ if($LASTEXITCODE -ne 0 -or (Resolve-Path -LiteralPath $checkout).Path -ne $Nativ
 $commit=(& git -C $NativeRoot rev-parse 'HEAD^{tree}').Trim()
 if($commit -ne 'bf9651bb2b21070332b409bafb0266e91dd4aa5c'){throw 'Merge the pinned upstream PRs as documented in docs/native-api20-build.md to obtain tree bf9651bb2b21070332b409bafb0266e91dd4aa5c first.'}
 $projectRoot=Split-Path $PSScriptRoot -Parent
-$integrationPatch=Join-Path $projectRoot 'patches/3fp-vsp-1.2.4.patch'
-$ErrorActionPreference='Continue'
-& git -C $NativeRoot apply --reverse --check $integrationPatch 2>$null
-$integrationApplied=$LASTEXITCODE -eq 0
-$ErrorActionPreference='Stop'
-if(!$integrationApplied){
+# Later patches edit earlier hunks, so detect the newest applied patch first.
+$pending=@()
+foreach($version in '1.2.7-render','1.2.7','1.2.4'){
+    $integrationPatch=Join-Path $projectRoot "patches/3fp-vsp-$version.patch"
+    $ErrorActionPreference='Continue'
+    & git -C $NativeRoot apply --reverse --check $integrationPatch 2>$null
+    $integrationApplied=$LASTEXITCODE -eq 0
+    $ErrorActionPreference='Stop'
+    if($integrationApplied){break}
+    $pending=@($integrationPatch)+$pending
+}
+foreach($integrationPatch in $pending){
     & git -C $NativeRoot apply $integrationPatch
-    if($LASTEXITCODE -ne 0){throw 'VSP upstream integration patch conflicts with the native checkout.'}
+    if($LASTEXITCODE -ne 0){throw "Integration patch conflicts with the native checkout: $integrationPatch"}
 }
 Copy-Item -LiteralPath (Join-Path $projectRoot 'src/backend/PlaybackScheduling.h') -Destination (Join-Path $NativeRoot 'FFF.Native/3FP/Core/PlaybackScheduling.h') -Force
 Copy-Item -LiteralPath (Join-Path $projectRoot 'src/backend/LocalMediaPath.h') -Destination (Join-Path $NativeRoot 'FFF.Native/3FP/Core/LocalMediaPath.h') -Force

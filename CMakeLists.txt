@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(VSRenderer VERSION 1.2.6 LANGUAGES C CXX)
+project(VSRenderer VERSION 1.2.7 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -269,7 +269,7 @@ qt_add_executable(VSPlayer WIN32
     src/player/PlayerMenu.cpp src/player/PlayerMenu.h
     src/player/PlayerImageTools.cpp src/player/PlayerImageTools.h
     src/player/PlayerImageResample.cpp assets/image-tools.qrc
-    src/player/main.cpp src/player/PlayerWindow.cpp src/player/PlayerControls.cpp src/player/PlayerInfo.cpp
+    src/player/main.cpp src/player/PlayerWindow.cpp src/player/PlayerControls.cpp src/player/PlayerInfo.cpp src/player/PlayerFailure.cpp
     src/player/PlayerWindow.h
     src/player/PlayerAudioMetadata.cpp src/player/PlayerAudioMetadata.h
     src/player/PlayerDiscMenu.cpp src/player/PlayerDiscMenu.h
