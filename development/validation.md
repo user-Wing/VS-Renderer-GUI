@@ -3,7 +3,7 @@
 ## 1.2.7 · AV2 与 VS 渲染模式
 
 - Windows 11、RTX 4070 Laptop、FFmpeg full11。3840×2080 10 位 AV2 MKV 由 libdav2d 整段播放，解码和呈现均为 2,643 帧，丢帧与解码错误均为 0。用 FFmpeg 指定 libavm-av2 另解两帧，未强制触发播放器的后备切换。
-- 设置 `VSR_TEST_AV2` 指向该样片，Full 和 Lite 的 `av2Playback` 均覆盖软硬解选项、起播、55.125 秒跳转与回零，断言实际走软件解码、合成画面有明暗变化且连续两张不同。打开期间请求定位的用例在修复前卡住。另在前台核对视频窗口。
+- 设置 `VSR_TEST_AV2` 指向该样片，Full 和 Lite 的 `av2Playback` 均覆盖软硬解选项、起播、55.125 秒跳转与回零，断言实际走软件解码、合成画面有明暗变化且连续两张不同。打开期间请求定位的用例在修复前卡住。另在前台核对视频窗口。回归用例关闭主窗后注入迟到的渲染错误，确认不会创建新对话框阻止退出。
 - 用 1080p HEVC 片段检查 Vulkan、D3D11 的 4K 合成输出，覆盖 Anime4K、MoeSR-50K 和 OpenNGU。2560×1440 另测 Anime4K A Fast、Mode A 和 OpenNGU。独立 Python 探针请求 D3D12 LinAlg 时回退 D3D11。改用随附 D3D12Core.dll 的播放器进程复测同一段 1080p MoeSR-50K，auto 命中 Vulkan KHR matrix，指定 D3D11 命中 MRT，LinAlg 的完成计数达到 192 帧。未在 780M 上复测本版。
 
 ## 1.2.7 · AV1 硬解续播与终止错误（早期候选包）

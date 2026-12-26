@@ -20,6 +20,8 @@
 
 namespace vsr {
 void PlayerWindow::showPlaybackFailure(const ThreeFpSnapshot &snap, QString error) {
+    // A late render failure after WM_CLOSE must not keep the event loop alive.
+    if(!isVisible())return;
     playbackFailureShown_=true;
     ready_=playing_=autoPlay_=pending_=seekPending_=false;
     play_->setText("▶");

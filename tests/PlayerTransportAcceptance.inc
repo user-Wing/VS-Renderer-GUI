@@ -169,6 +169,9 @@ void checkFatalPlaybackLog() {
     QCOMPARE(QString::fromUtf8(file.readAll()),log);
     dialog->close();QTest::qWait(150);
     QVERIFY(!player.findChild<QDialog*>("playerPlaybackError"));
+    QVERIFY(player.close());
+    player.showPlaybackFailure(player.snapshot(),QStringLiteral("[render / close]"));
+    QVERIFY(!player.findChild<QDialog*>("playerPlaybackError"));
 }
 
 void checkPausedTransport() {
